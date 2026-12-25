@@ -1,0 +1,214 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: system-ui, sans-serif;
+  color: #4a3b2e;
+  background: #e6ece6;
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  transition: opacity 0.3s;
+}
+
+#scene.leaving {
+  opacity: 0;
+}
+
+#status {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 2rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+#status[hidden] {
+  display: none;
+}
+
+.panel {
+  position: fixed;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.75rem;
+  background: rgb(255 250 242 / 85%);
+  font-size: 0.85rem;
+}
+
+.toolbar {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.toggle {
+  position: static;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.drawer {
+  top: 1rem;
+  right: 1rem;
+  bottom: 4rem;
+  width: 17rem;
+  box-sizing: border-box;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.drawer[hidden] {
+  display: none;
+}
+
+.drawer > * {
+  flex-shrink: 0;
+}
+
+.drawer label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.drawer .upload {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+#sliders {
+  display: grid;
+  gap: 0.6rem;
+}
+
+#sliders label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.1rem 0.5rem;
+}
+
+#sliders input {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+}
+
+#colors {
+  display: grid;
+  gap: 0.4rem;
+}
+
+fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  padding: 0 0 0.25rem;
+}
+
+.swatch,
+input[type='color'] {
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border: 1px solid #b59f86;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+input[type='color'] {
+  border-radius: 0.4rem;
+}
+
+.swatch[aria-pressed='true'] {
+  outline: 2px solid #4a3b2e;
+  outline-offset: 1px;
+}
+
+#preview {
+  max-height: 6rem;
+  object-fit: contain;
+}
+
+#preview[hidden] {
+  display: none;
+}
+
+.buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.buttons button {
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .drawer {
+    top: 55%;
+    bottom: 6.5rem;
+    left: 1rem;
+    width: auto;
+  }
+
+  .toolbar {
+    left: 0.5rem;
+    right: 0.5rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.3rem;
+    font-size: 0.85rem;
+  }
+
+  .toggle {
+    padding: 0.5rem 0.7rem;
+  }
+}
+
+.debug {
+  left: 1rem;
+  top: 1rem;
+  max-height: calc(100% - 3rem);
+  overflow-y: auto;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.debug div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  max-width: 16rem;
+}
+
+.debug label {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}

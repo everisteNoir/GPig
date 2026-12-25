@@ -1,0 +1,16 @@
+All three recordings are from Freesound and in the public domain (CC0 1.0,
+https://creativecommons.org/publicdomain/zero/1.0/). They were cut from the
+site's MP3 previews, with low rumble filtered out and the volume evened.
+
+wheek.wav   "R28-21-Close Hungry Guinea Pig.wav" by craigsmith
+            https://freesound.org/people/craigsmith/sounds/479607/
+            7.24-10.92 s, 20.31-20.54 s and 22.04-22.27 s
+
+purr.wav    "Purring Guinea Pig" by Breviceps
+            https://freesound.org/people/Breviceps/sounds/583077/
+            9.02-10.40 s and 2.22-3.50 s, with a breath after each
+
+crunch.wav  "Guinea pig eating cucumber.wav" by Karola3206
+            https://freesound.org/people/Karola3206/sounds/460092/
+            twelve bites between 50.03 and 50.89 s, 32.40 and 33.28 s, and
+            23.73 and 24.67 s, with the background noise taken out

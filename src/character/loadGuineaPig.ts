@@ -1,0 +1,176 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import modelUrl from '../assets/guinea-pig/cavia.glb?url';
+import { shapePoint, shapePositions, weldedNormals, weldIds, type BodyShape } from './bodyShape';
+import { createCoat } from './coat';
+import type { CoatSettings } from './coatSettings';
+import { createEyes } from './eyes';
+import { createFur, disposeFur, furAmounts, type FurQuality } from './fur';
+import { LANDMARKS, type Point } from './guineaPigConfig';
+import { createOutfit, type Outfit } from './outfit';
+import { applyPose, BONE_NAMES, createSkeleton, fitSkeleton, settled, type Pose } from './rig';
+import { createSoftBody, sagOf, softnessOf } from './softBody';
+import { createWhiskers } from './whiskers';
+
+export interface GuineaPig {
+  object: THREE.Object3D;
+  setShape(shape: BodyShape): void;
+  setPose(pose: Pose): void;
+  /** Swings the soft belly this far up and along. */
+  wobble(up: number, along: number): void;
+  wear(outfit: Outfit): void;
+  /** Call every frame once it is posed and placed: clothes flutter at `forward` units per second. */
+  flutter(dt: number, forward: number, up: number): void;
+  /** 0 is open, 1 is closed. */
+  setBlink(closed: number): void;
+  /** Call every frame, before rendering. */
+  update(camera: THREE.Camera): void;
+  /** Puts the animal on the floor at `x`, `z`, facing `heading` radians from +Z. */
+  place(x: number, z: number, heading: number): void;
+  /** Where the mouth is in the world right now, written into `target`. */
+  mouth(target: THREE.Vector3): THREE.Vector3;
+  /**
+   * Where a ray touches the animal, if it does: `base` is the spot on the original
+   * model, `at` the same spot as it is shaped now, in the mesh's own space.
+   */
+  pick(raycaster: THREE.Raycaster): { base: Point; at: THREE.Vector3 } | null;
+  /**
+   * Call every frame with the spot being touched, if any: the soft body gives there,
+   * and the hairs under the hand lie down and follow `lean`.
+   */
+  feel(dt: number, at: THREE.Vector3 | null, lean: THREE.Vector3): void;
+  /** The squish can be turned off on weaker devices. */
+  setSquish(on: boolean): void;
+  setFur(quality: FurQuality): void;
+  setCoat(settings: CoatSettings): void;
+  /** The picture used by the 'custom' pattern. */
+  setCoatImage(image: ImageBitmap | null): void;
+}
+
+export async function loadGuineaPig(shape: BodyShape, anisotropy: number): Promise<GuineaPig> {
+  const gltf = await new GLTFLoader().loadAsync(modelUrl);
+  const source = gltf.scene.getObjectByProperty('type', 'Mesh') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  const { geometry, material } = source;
+  // These positions are never changed: every deformation is derived from them.
+  const base = geometry.getAttribute('position').array as Float32Array;
+  const weld = weldIds(base);
+  const index = geometry.getIndex()!.array;
+  const positions = new THREE.BufferAttribute(new Float32Array(base.length), 3);
+  const normals = new THREE.BufferAttribute(new Float32Array(base.length), 3);
+  geometry.setAttribute('basePosition', new THREE.BufferAttribute(base, 3));
+  geometry.setAttribute('position', positions);
+  geometry.setAttribute('normal', normals);
+  geometry.setAttribute('furAmount', new THREE.BufferAttribute(furAmounts(base), 1));
+  geometry.setAttribute('sag', new THREE.BufferAttribute(sagOf(base, geometry.getAttribute('skinIndex').array, geometry.getAttribute('skinWeight').array), 2));
+  geometry.setAttribute('softness', new THREE.BufferAttribute(softnessOf(base), 1));
+
+  // The file has no normals, which the loader takes to mean flat facets. They are worked out here instead.
+  material.flatShading = false;
+  if (material.map) material.map.anisotropy = anisotropy;
+  const coat = createCoat();
+  const eyes = createEyes(material, geometry, base, coat);
+  const softBody = createSoftBody();
+  const paint = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    paint.call(material, shader, renderer);
+    softBody.patch(shader);
+  };
+  const whiskers = createWhiskers(base);
+
+  const { bones, skeleton } = createSkeleton(shape);
+  const mesh = new THREE.SkinnedMesh(geometry, material);
+  mesh.add(bones.root);
+  mesh.bind(skeleton, new THREE.Matrix4());
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  // The shadow has to dent with the skin, or the hollow would lie in its own shadow.
+  mesh.customDepthMaterial = new THREE.MeshDepthMaterial();
+  mesh.customDepthMaterial.onBeforeCompile = softBody.patch;
+  bones.head.add(whiskers.mesh);
+  const outfit = createOutfit(mesh, bones, coat, softBody);
+  // The mouth relative to the head bone.
+  const mouth = new THREE.Vector3();
+  // It turns about the middle of its body, this far along Z from the model's origin.
+  let middle = 0;
+
+  /** Rebuilds everything that depends on the body's shape, always from the original model. */
+  function setShape(next: BodyShape) {
+    const shaped = shapePositions(base, next);
+    positions.array.set(shaped);
+    normals.array.set(weldedNormals(weld, shaped, index));
+    positions.needsUpdate = normals.needsUpdate = true;
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    const { min, max } = geometry.boundingBox!;
+    middle = (min.z + max.z) / 2;
+
+    fitSkeleton(bones, skeleton, next);
+    // The head bone's resting place in the mesh's own space.
+    const headPivot = new THREE.Vector3().setFromMatrixPosition(skeleton.boneInverses[BONE_NAMES.indexOf('head')].clone().invert());
+    eyes.fit(next, headPivot);
+    whiskers.fit(shaped, headPivot);
+    outfit.fit(next, headPivot);
+    mouth.set(...shapePoint(LANDMARKS.mouth, next)).sub(headPivot);
+  }
+  setShape(shape);
+
+  // Rays are tested against the un-posed surface: it is cheap, and a head that turns
+  // towards the hand cannot change what the hand is touching.
+  const surface = new THREE.Mesh(geometry);
+
+  const object = new THREE.Group();
+  object.position.y = -LANDMARKS.groundY;
+  object.add(mesh);
+
+  let fur: THREE.Group | undefined;
+  let squish = true;
+  return {
+    object,
+    setShape,
+    setPose(pose) {
+      applyPose(bones, pose);
+      whiskers.twitch(pose.nose);
+      softBody.settle(settled(pose));
+    },
+    wobble: softBody.wobble,
+    wear: outfit.wear,
+    flutter: outfit.update,
+    setBlink: eyes.setBlink,
+    update: (camera) => eyes.look(bones.head, camera),
+    place(x, z, heading) {
+      // At rest the two offsets cancel out.
+      object.position.set(x, -LANDMARKS.groundY, z + middle);
+      object.rotation.y = heading;
+      mesh.position.z = -middle;
+    },
+    mouth(target) {
+      bones.head.updateWorldMatrix(true, false);
+      return target.copy(mouth).applyMatrix4(bones.head.matrixWorld);
+    },
+    pick(raycaster) {
+      // The body is lower or higher than the mesh was made; the rays have to follow.
+      const sunk = bones.hips.position.y - (bones.hips.userData.rest as THREE.Vector3).y;
+      surface.matrixWorld.copy(mesh.matrixWorld).multiply(new THREE.Matrix4().makeTranslation(0, sunk, 0));
+      const [hit] = raycaster.intersectObject(surface, false);
+      if (!hit?.face || !hit.barycoord) return null;
+      const { a, b, c } = hit.face;
+      const { x, y, z } = hit.barycoord;
+      const spot = [0, 1, 2].map((axis) => base[a * 3 + axis] * x + base[b * 3 + axis] * y + base[c * 3 + axis] * z) as unknown as Point;
+      // (surface.worldToLocal would reset the matrix set above.)
+      return { base: spot, at: hit.point.applyMatrix4(surface.matrixWorld.clone().invert()) };
+    },
+    feel(dt, at, lean) {
+      softBody.step(dt, squish ? at : null);
+      coat.furUniforms.uLean.value.copy(lean);
+    },
+    setSquish: (on) => (squish = on),
+    setFur(quality) {
+      if (fur) disposeFur(fur);
+      fur = createFur(mesh, quality, coat, softBody);
+      mesh.add(fur);
+    },
+    setCoat: (settings) => coat.apply(settings),
+    setCoatImage: (image) => coat.setImage(image),
+  };
+}

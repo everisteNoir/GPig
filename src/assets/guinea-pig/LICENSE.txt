@@ -1,0 +1,10 @@
+guinea-pig.glb
+Source: https://mint.gg/free-3d-models/guinea-pig
+Direct download: https://mint.gg/free-3d-models/download/guinea-pig.glb
+License: CC0 1.0 Universal (public domain dedication), as stated on the source page.
+https://creativecommons.org/publicdomain/zero/1.0/
+Downloaded: 2026-12-25
+
+cavia.glb
+Built from guinea-pig.glb by scripts/build-model.ts: its head and colour texture, on a new body and legs.
+License: CC0 1.0 Universal, like the original.

@@ -1,0 +1,162 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_SHAPE, shapePositions } from './bodyShape';
+import { BONE_NAMES, applyPose, createSkeleton, fitSkeleton, REST_POSE, SIT_DEPTH, STAND_RISE, type Pose } from './rig';
+import { readTestModel } from './testModel';
+
+const { positions, index, bones: indices, weights } = readTestModel();
+const count = positions.length / 3;
+/** The pose the mesh was made in. */
+const AS_MADE: Pose = { ...REST_POSE, stand: SIT_DEPTH / STAND_RISE };
+
+/** Where every vertex goes, or only the ones in `some`, which is quicker. */
+function posed(pose: Pose, shape = DEFAULT_SHAPE, some?: Set<number>): THREE.Vector3[] {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(shapePositions(positions, shape), 3));
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(indices, 4));
+  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
+  const { bones, skeleton } = createSkeleton(DEFAULT_SHAPE);
+  const mesh = new THREE.SkinnedMesh(geometry);
+  mesh.add(bones.root);
+  mesh.bind(skeleton, new THREE.Matrix4());
+  // The animal stands on the floor inside a moved group, as in the app.
+  const group = new THREE.Group().add(mesh);
+  group.position.y = 0.77;
+  group.updateMatrixWorld(true);
+  fitSkeleton(bones, skeleton, shape);
+  applyPose(bones, pose);
+  group.updateMatrixWorld(true);
+  return Array.from({ length: count }, (_, v) => {
+    const point = new THREE.Vector3().fromBufferAttribute(geometry.getAttribute('position'), v);
+    return !some || some.has(v) ? mesh.applyBoneTransform(v, point) : point;
+  });
+}
+
+/** The vertices that one bone moves almost by itself. */
+const ownedBy = (name: (typeof BONE_NAMES)[number]) =>
+  Array.from({ length: count }, (_, v) => v).filter((v) => indices[v * 4] === BONE_NAMES.indexOf(name) && weights[v * 4] > 0.95);
+/** One assertion on the worst of many values: thousands of assertions are slow. */
+const worst = (values: number[]) => values.reduce((high, value) => Math.max(high, Math.abs(value)), 0);
+const lowest = (points: THREE.Vector3[]) => points.reduce((low, point) => Math.min(low, point.y), Infinity);
+
+describe('model', () => {
+  it('is one sensibly sized animal', () => {
+    const range = (axis: number) => {
+      const values = positions.filter((_, i) => i % 3 === axis);
+      return values.reduce((high, x) => Math.max(high, x), -9) - values.reduce((low, x) => Math.min(low, x), 9);
+    };
+    expect(range(2) / range(1)).toBeGreaterThan(1.7); // long, even standing
+    expect(range(0)).toBeLessThan(range(1) * 1.2); // not flat or wide
+    expect(count).toBeLessThan(25000);
+    expect(index.length % 3).toBe(0);
+  });
+
+  it('has toes on all four feet', () => {
+    for (const paw of ['frontPawLeft', 'frontPawRight', 'hindPawLeft', 'hindPawRight'] as const) {
+      expect(ownedBy(paw).length, paw).toBeGreaterThan(40);
+    }
+  });
+});
+
+describe('rig', () => {
+  it('gives every vertex weights that add up to one', () => {
+    const sums = Array.from({ length: count }, (_, v) => weights[v * 4] + weights[v * 4 + 1] + weights[v * 4 + 2] + weights[v * 4 + 3]);
+    expect(worst(sums.map((sum) => sum - 1))).toBeLessThan(1e-5);
+  });
+
+  it('matches the mesh as it was made, on any body shape', () => {
+    for (const shape of [DEFAULT_SHAPE, { ...DEFAULT_SHAPE, length: 0.4, fullness: 1 }]) {
+      const rest = shapePositions(positions, shape);
+      const moved = posed(AS_MADE, shape).map((point, v) => point.distanceTo(new THREE.Vector3().fromArray(rest, v * 3)));
+      expect(worst(moved)).toBeLessThan(1e-4);
+    }
+  });
+
+  it('sits low at rest and rises on its legs with its feet left on the floor', () => {
+    const [sitting, standing] = [posed(REST_POSE), posed({ ...REST_POSE, stand: 1 })];
+    for (const paw of ['frontPawLeft', 'frontPawRight', 'hindPawLeft', 'hindPawRight'] as const) {
+      expect(worst(ownedBy(paw).map((v) => standing[v].y - sitting[v].y)), paw).toBeLessThan(0.02);
+    }
+    for (const v of ownedBy('hips')) expect(standing[v].y - sitting[v].y).toBeCloseTo(STAND_RISE, 1);
+    // Nothing goes far through the floor while sitting.
+    expect(lowest(sitting)).toBeGreaterThan(lowest(posed(AS_MADE)) - SIT_DEPTH - 0.01);
+  });
+
+  it('gets longer and slimmer when it moves', () => {
+    const size = (points: THREE.Vector3[], axis: 'x' | 'z') => points.reduce((high, p) => Math.max(high, p[axis]), -9) - points.reduce((low, p) => Math.min(low, p[axis]), 9);
+    const [rest, running] = [posed(REST_POSE), posed({ ...REST_POSE, stand: 1, long: 1 })];
+    expect(size(running, 'z')).toBeGreaterThan(size(rest, 'z') + 0.45);
+    expect(size(running, 'x')).toBeLessThan(size(rest, 'x') * 0.93);
+  });
+
+  it('stands on its hind legs without moving its hind feet', () => {
+    const [rest, reared] = [posed(REST_POSE), posed({ ...REST_POSE, rear: 1.18, stand: 0.3 })];
+    for (const v of ownedBy('frontPawLeft')) expect(reared[v].y - rest[v].y).toBeGreaterThan(0.2);
+    for (const v of ownedBy('hindPawLeft')) expect(Math.abs(reared[v].y - rest[v].y)).toBeLessThan(0.02);
+    // It would topple if its weight were not over its feet; and it sits on the floor, not in it.
+    const feet = ownedBy('hindPawLeft').map((v) => reared[v].z);
+    const middle = reared.reduce((sum, { z }) => sum + z, 0) / count;
+    expect(middle).toBeGreaterThan(Math.min(...feet));
+    expect(middle).toBeLessThan(Math.max(...feet));
+    expect(lowest(reared)).toBeGreaterThan(lowest(rest) - 0.03);
+  });
+
+  it('steps in diagonal pairs', () => {
+    const [rest, stepping] = [posed(REST_POSE), posed({ ...REST_POSE, gaitSin: 1 })];
+    const moved = (name: (typeof BONE_NAMES)[number]) => {
+      const owned = ownedBy(name);
+      return owned.reduce((sum, v) => sum + stepping[v].z - rest[v].z, 0) / owned.length;
+    };
+    expect(moved('frontPawLeft')).toBeGreaterThan(0.1);
+    expect(moved('hindPawRight')).toBeGreaterThan(0.1);
+    expect(moved('frontPawRight')).toBeLessThan(-0.1);
+    expect(moved('hindPawLeft')).toBeLessThan(-0.1);
+  });
+
+  it('runs in bounds: pushes off with both hind feet, flies out long, lands on the front ones', () => {
+    const steps = 24;
+    const paws = ['hindPawLeft', 'hindPawRight', 'frontPawLeft', 'frontPawRight'] as const;
+    const floor = lowest(posed({ ...REST_POSE, stand: 1 }));
+    const feet = paws.map(ownedBy);
+    const sample = Array.from({ length: Math.floor(count / 20) }, (_, i) => i * 20);
+    const some = new Set([...sample, ...feet.flat()]);
+    const frames = Array.from({ length: steps }, (_, i) => {
+      const angle = (i / steps) * Math.PI * 2;
+      const points = posed({ ...REST_POSE, stand: 1, long: 0.5, boundSin: Math.sin(angle), boundCos: Math.cos(angle) }, DEFAULT_SHAPE, some);
+      const z = sample.map((v) => points[v].z);
+      return {
+        length: z.reduce((high, x) => Math.max(high, x), -9) - z.reduce((low, x) => Math.min(low, x), 9),
+        // The toes: the lowest part of each foot.
+        toes: feet.map((foot) => foot.reduce((low, v) => (points[v].y < low.y ? points[v] : low), new THREE.Vector3(0, 9, 0))),
+      };
+    });
+    const down = frames.map(({ toes }) => toes.map((toe) => toe.y - floor < 0.035));
+    const lengths = frames.map(({ length }) => length);
+    expect(Math.max(...lengths) - Math.min(...lengths)).toBeGreaterThan(0.5);
+    // The hind feet work together, and there is a moment when nothing touches the floor.
+    expect(down.filter(([left, right]) => left !== right).length).toBeLessThanOrEqual(3);
+    expect(down.some((feet) => !feet.includes(true))).toBe(true);
+    for (const foot of paws.keys()) expect(down.filter((feet) => feet[foot]).length / steps, paws[foot]).toBeGreaterThan(0.25);
+    expect(Math.min(...frames.flatMap(({ toes }) => toes.map((toe) => toe.y)))).toBeGreaterThan(floor - 0.04);
+  });
+
+  it('keeps seams closed in an extreme pose', () => {
+    const points = posed({
+      breath: 1, headYaw: 0.45, headPitch: 0.3, headRoll: 0.3, earLeft: 0.5, earRight: 0.5, pawLift: 1, wiggle: 0.08, nose: 1,
+      pawLiftRight: 1, chew: 1, hop: 0.45, turn: 0.8, rear: 1.2, stretch: 1, squash: 1, gaitSin: 1, gaitCos: 1, scratch: 1, stand: 1, long: 1,
+      boundSin: 1, boundCos: 0, bend: 0.4, pitch: 0.4, fly: 0.5, flop: 1,
+    });
+    expect(points.every((point) => Number.isFinite(point.x + point.y + point.z))).toBe(true);
+    const seen = new Map<string, THREE.Vector3>();
+    const gaps: number[] = [];
+    points.forEach((point, v) => {
+      // Vertices that belong together: same place, moved by the same bones.
+      const key = [...positions.subarray(v * 3, v * 3 + 3), ...indices.subarray(v * 4, v * 4 + 4), ...weights.subarray(v * 4, v * 4 + 4)].join();
+      const twin = seen.get(key);
+      if (twin) gaps.push(point.distanceTo(twin));
+      else seen.set(key, point);
+    });
+    expect(gaps.length).toBeGreaterThan(50);
+    expect(worst(gaps)).toBeLessThan(1e-5);
+  });
+});
