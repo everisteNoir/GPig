@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { weldedNormals, weldIds } from '../src/character/bodyShape';
 import { LANDMARKS, LEG_JOINTS, type Point } from '../src/character/guineaPigConfig';
 import { near, smoothstep } from '../src/character/math';
-import { BONE_NAMES, type BoneName } from '../src/character/rig';
+import { BONE_NAMES, legExit, type BoneName } from '../src/character/rig';
 
 const ASSETS = 'src/assets/guinea-pig/';
 
@@ -181,9 +181,10 @@ function createBody(head: (x: number, y: number, z: number) => number) {
 
   function surface(x: number, y: number, z: number): number {
     let d = trunk(x, y, z);
-    for (const leg of [LEGS.front, LEGS.hind]) {
+    // The hind leg grows out of the rump more softly, so that no step is left when it is stretched out.
+    for (const [leg, soft] of [[LEGS.front, 0.08], [LEGS.hind, 0.17]] as const) {
       const [top, lower, foot] = leg(Math.abs(x), y, z);
-      d = blend(d, blend(blend(top, lower, 0.08), foot, 0.06), 0.11);
+      d = blend(d, blend(blend(top, lower, soft), foot, 0.06), soft + 0.03);
     }
     return d;
   }
@@ -375,20 +376,29 @@ function skinBones(x: number, y: number, z: number, trunk: number): Influence[] 
   const side = x >= 0 ? 'Left' : 'Right';
   const ax = Math.abs(x);
   const [front, hind] = [LEGS.front(ax, y, z), LEGS.hind(ax, y, z)];
-  const nearest = Math.min(trunk, ...front, ...hind);
+  // The shoulder and haunch are part of the body: the leg itself only moves what sticks out.
+  const flesh = Math.min(trunk, front[0], hind[0]);
+  const out = smoothstep(0, 0.08, flesh);
+  const nearest = Math.min(flesh, ...front, ...hind);
   const pull = (d: number) => Math.exp(-(d - nearest) / 0.04);
 
   const influences: Influence[] = [];
-  for (const [name, parts, high] of [['front', front, -0.48], ['hind', hind, -0.3]] as const) {
-    // High up a leg's top is buried in the body, which should then stay put.
-    const free = 1 - smoothstep(high - 0.2, high + 0.15, y);
-    influences.push([`${name}Upper${side}`, pull(parts[0]) * free * 0.8]);
-    influences.push([`${name}Lower${side}`, pull(parts[1])]);
-    influences.push([`${name}Paw${side}`, pull(parts[2]) * 1.2]);
+  for (const [name, parts] of [['front', front], ['hind', hind]] as const) {
+    influences.push([`${name}Lower${side}`, pull(parts[1]) * out]);
+    influences.push([`${name}Paw${side}`, pull(parts[2]) * 1.2 * out]);
   }
 
-  const body = pull(trunk);
+  let body = pull(flesh);
   const onHead = smoothstep(0.3, 0.8, z + 0.25 * y);
+  // The flesh around a leg goes along when it reaches out (see rig.ts). It fades out
+  // widely, so that the body tapers into the leg without a crease.
+  for (const [name, reach, behind] of [['front', 0.62, 0], ['hind', 1.1, 0.2]] as const) {
+    const [px, py, pz] = legExit(name);
+    const [left, right] = [1, -1].map((s) => 1 - smoothstep(0, reach, Math.hypot(x - s * px, y - py, z - pz + behind)));
+    const both = (left + right - left * right) / (left + right || 1);
+    influences.push([`${name}UpperLeft`, body * left * both * (1 - onHead)], [`${name}UpperRight`, body * right * both * (1 - onHead)]);
+    body *= 1 - (left + right) * both * (1 - onHead);
+  }
   const forward = smoothstep(-0.9, 0.3, z);
   const ear = near(ax, y, z, LANDMARKS.earCenters[0], 0.09, 0.19);
   const nose = near(x, y, z, LANDMARKS.nose, 0.08, 0.2);

@@ -3,7 +3,7 @@ import type { Point } from './guineaPigConfig';
 
 /**
  * Where the whiskers grow on the original model (+X side; mirrored for the other), and
- * how long they are: in rows along the muzzle, the longest at the back. The last two are eyebrows.
+ * how long they are: in rows along the muzzle, the longest at the back.
  */
 const HAIRS: [root: Point, length: number][] = [
   [[0.12, 0, 1.32], 0.2], [[0.17, -0.01, 1.28], 0.36], [[0.21, 0, 1.24], 0.5],
@@ -11,9 +11,7 @@ const HAIRS: [root: Point, length: number][] = [
   [[0.13, -0.09, 1.31], 0.17], [[0.18, -0.095, 1.27], 0.32], [[0.225, -0.09, 1.23], 0.52],
   [[0.15, -0.13, 1.28], 0.2], [[0.2, -0.13, 1.24], 0.36],
   [[0.19, -0.03, 1.265], 0.44], [[0.235, -0.07, 1.215], 0.58], [[0.16, -0.07, 1.295], 0.26],
-  [[0.21, 0.46, 0.98], 0.24], [[0.24, 0.47, 0.95], 0.3],
 ];
-const BROW = 0.3;
 const SEGMENTS = 12;
 /** Half as thick as a whisker is at its root. */
 const THICKNESS = 0.0021;
@@ -83,12 +81,11 @@ export function createWhiskers(base: ArrayLike<number>) {
         // No two alike, nor the two sides of the face.
         const odd = Math.sin(hair * 12.9 + side * 4.1);
         const long = length * (1 + 0.12 * odd);
-        const brow = y > BROW;
         // Out to the side, fanned up and down, then sweeping back and drooping at the end.
-        const out = brow ? new THREE.Vector3(side * 0.55, 1, 0.35) : new THREE.Vector3(side, (y + 0.05) * 3.2 + 0.1 * odd + 0.08, 0.42 - 0.5 * length);
+        const out = new THREE.Vector3(side, (y + 0.05) * 3.2 + 0.1 * odd + 0.08, 0.42 - 0.5 * length);
         out.normalize();
         const middle = start.clone().addScaledVector(out, long * 0.5);
-        const tip = start.clone().addScaledVector(out, long * 0.86).add(new THREE.Vector3(0, brow ? -0.05 : -0.2 * long, -0.42 * long));
+        const tip = start.clone().addScaledVector(out, long * 0.86).add(new THREE.Vector3(0, -0.2 * long, -0.42 * long));
         const curve = new THREE.QuadraticBezierCurve3(start, middle, tip);
         const first = points.length / 3;
         for (let s = 0; s <= SEGMENTS; s++) {

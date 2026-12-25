@@ -6,8 +6,8 @@ export interface Scenery {
   objects: THREE.Object3D[];
   /** How much of the grass is drawn, from 0 to 1, where there is any. */
   setGrass?(amount: number): void;
-  /** Call every frame, once the camera has moved. */
-  update(dt: number, pig: Spot, camera: THREE.Camera): void;
+  /** Call every frame, once the camera has moved. `pig` is what the viewer looks at, `all` is where each of them is. */
+  update(dt: number, pig: Spot, camera: THREE.Camera, all: readonly Spot[]): void;
 }
 
 /** Somewhere for the guinea pig to be. */

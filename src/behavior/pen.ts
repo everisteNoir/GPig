@@ -88,22 +88,23 @@ export function createPen(layout: Layout) {
     stands.warm = { x: fire.x + x, z: fire.z + z, heading: facing(turn + Math.PI) };
   }
 
-  const solids = [
+  /** What there is no way over or through. */
+  const walls = [
     ...(house ? [{ ...house, radius: 2.3 }] : []),
     ...(hay ? [hay] : []),
     ...(fire ? [fire] : []),
-    ...(tunnel ? [{ ...tunnel, radius: 1.75 }] : []),
-    ...logs.map((log) => ({ ...log, radius: log.half })),
     ...(layout.solids ?? []).map(({ at, away, radius }) => ({ ...polar(at, away), radius })),
   ];
+  const solids = [...walls, ...(tunnel ? [{ ...tunnel, radius: 1.75 }] : []), ...logs.map((log) => ({ ...log, radius: log.half }))];
   const inHouse = (spot: Spot) => house !== undefined && distance(spot, house) < house.half + 0.4;
 
   /** The nearest spot where the animal has room to stand. */
-  function freeSpot({ x, z }: Spot): Spot {
+  function freeSpot({ x, z }: Spot, things = solids): Spot {
     const spot = { x, z };
     // Making way for one thing can bring it close to another.
-    for (let pass = 0; pass < 40; pass++) {
-      for (const solid of solids) {
+    for (let pass = 0, moved = true; moved && pass < 40; pass++) {
+      moved = false;
+      for (const solid of things) {
         const away = distance(spot, solid);
         const least = solid.radius + WIDTH + 0.05;
         if (away >= least - 1e-6) continue;
@@ -111,21 +112,35 @@ export function createPen(layout: Layout) {
         const [dx, dz] = away > 0.01 ? [(spot.x - solid.x) / away, (spot.z - solid.z) / away] : [-Math.sin(solid.turn), -Math.cos(solid.turn)];
         spot.x = solid.x + dx * least;
         spot.z = solid.z + dz * least;
+        moved = true;
       }
       const out = Math.hypot(spot.x, spot.z);
-      if (out > roam) {
+      if (out > roam + 1e-6) {
         spot.x *= roam / out;
         spot.z *= roam / out;
+        moved = true;
       }
     }
     return spot;
   }
 
+  /** Room for another one next to somebody who stands at `spot` and faces that way, looking the same way. */
+  function beside(spot: Spot, heading: number, gap = 2.3): Stand {
+    const options = [1, -1, 1.35, -1.35, 0.6, -0.6, 2, -2].map((turn) => {
+      const way = heading + (turn * Math.PI) / 2;
+      const wish = { x: spot.x + Math.sin(way) * gap, z: spot.z + Math.cos(way) * gap };
+      const free = freeSpot(wish);
+      return { ...free, heading, off: distance(wish, free) + Math.max(0, gap - distance(spot, free)) * 3 };
+    });
+    const { off, ...best } = options.find((option) => option.off < 0.05) ?? options.reduce((a, b) => (b.off < a.off ? b : a));
+    return best;
+  }
+
   /** Whether it can go straight from `a` to `b`. Something it is already moving away from is not in the way. */
-  function clear(a: Spot, b: Spot): boolean {
+  function clear(a: Spot, b: Spot, things: (Spot & { radius: number })[] = solids): boolean {
     const length = distance(a, b) || 1e-6;
     const [ux, uz] = [(b.x - a.x) / length, (b.z - a.z) / length];
-    return solids.every((solid) => {
+    return things.every((solid) => {
       const [dx, dz] = [solid.x - a.x, solid.z - a.z];
       const along = dx * ux + dz * uz;
       return along <= 0 || Math.hypot(dx - ux * Math.min(along, length), dz - uz * Math.min(along, length)) >= solid.radius + WIDTH;
@@ -149,25 +164,36 @@ export function createPen(layout: Layout) {
     }),
   ).filter(({ from, to }) => distance(from, freeSpot(from)) < 0.01 && distance(to, freeSpot(to)) < 0.01);
 
-  const places: Spot[] = [...corners, ...jumps.flatMap((jump) => [jump.from, jump.to])];
-  const distances = places.map((a) => places.map((b) => (clear(a, b) ? distance(a, b) : Infinity)));
+  const fixed: Spot[] = [...corners, ...jumps.flatMap((jump) => [jump.from, jump.to])];
+  const distances = fixed.map((a) => fixed.map((b) => (clear(a, b) ? distance(a, b) : Infinity)));
 
   /**
    * The places to go through on the way from `from` to `to`, ending with `to`: the
    * shortest way round everything. A runner also jumps logs, a walker never does.
+   * `others` are lying about somewhere, and have to be gone round as well.
    */
-  function route(from: Spot, to: Spot, running: boolean): Spot[] {
+  function route(from: Spot, to: Spot, running: boolean, others: Spot[] = []): Spot[] {
     const start = door && inHouse(from) ? door : from;
     const goal = door && inHouse(to) ? door : to;
+    // It may still go right up to one of them.
+    const bodies = others.map((other) => ({ x: other.x, z: other.z, radius: Math.min(1.9, distance(other, goal) - 0.1) - WIDTH }));
+    const round = bodies.flatMap((body) => Array.from({ length: 12 }, (_, i) => ({ x: body.x + Math.sin((i * Math.PI) / 6) * 2.25, z: body.z + Math.cos((i * Math.PI) / 6) * 2.25 })));
+    const places = [...fixed, ...round.filter((spot) => distance(spot, freeSpot(spot)) < 0.01)];
+    const far = (i: number, j: number) => {
+      const [a, b] = [places[i], places[j]];
+      const away = i < fixed.length && j < fixed.length ? distances[i][j] : clear(a, b) ? distance(a, b) : Infinity;
+      return away < Infinity && clear(a, b, bodies) ? away : Infinity;
+    };
+    const passable = (a: Spot, b: Spot) => clear(a, b) && clear(a, b, bodies);
     // Worked out backwards from the goal, so that each place knows where to go next.
-    const left = places.map((place) => (clear(place, goal) ? distance(place, goal) : Infinity));
+    const left = places.map((place) => (passable(place, goal) ? distance(place, goal) : Infinity));
     const next = places.map(() => -1);
     const open = new Set(places.keys());
     while (open.size) {
       const here = [...open].reduce((best, i) => (left[i] < left[best] ? i : best));
       open.delete(here);
       for (const i of open) {
-        let step = distances[i][here];
+        let step = far(i, here);
         // It would rather jump than go round.
         if (running && jumps.some((jump) => jump.from === places[i] && jump.to === places[here])) step = (TAKEOFF + LANDING) / 2;
         if (left[here] + step < left[i]) [left[i], next[i]] = [left[here] + step, here];
@@ -175,9 +201,12 @@ export function createPen(layout: Layout) {
     }
 
     const way: Spot[] = [];
-    if (!clear(start, goal)) {
-      const total = places.map((place, i) => left[i] + (clear(start, place) ? distance(start, place) : Infinity));
-      for (let i = total.indexOf(Math.min(...total)); i >= 0; i = next[i]) way.push(places[i]);
+    if (!passable(start, goal)) {
+      const total = places.map((place, i) => left[i] + (passable(start, place) ? distance(start, place) : Infinity));
+      const nearest = Math.min(...total);
+      // When they have shut it in, it has to squeeze past.
+      if (nearest === Infinity && others.length) return route(from, to, running);
+      for (let i = total.indexOf(nearest); i >= 0; i = next[i]) way.push(places[i]);
     }
     return [...(start === from ? [] : [start]), ...way, goal, ...(goal === to ? [] : [to])].map(({ x, z }) => ({ x, z }));
   }
@@ -212,12 +241,12 @@ export function createPen(layout: Layout) {
   }
 
   return {
-    roam, track, logs, tunnel, house, hay, spout, fire, solids, door, stands,
+    roam, track, logs, tunnel, house, hay, spout, fire, walls, solids, door, stands,
     grass: layout.grass ?? false,
     /** Everything it meets on the track. */
     obstacles: tunnel ? [...logs, tunnel] : logs,
     /** Where it starts from: the middle, or as near to it as there is room. */
     home: freeSpot({ x: 0, z: 0 }),
-    inHouse, freeSpot, route, trackGap, atGap, alongTrack, logAhead,
+    inHouse, freeSpot, beside, route, trackGap, atGap, alongTrack, logAhead,
   };
 }

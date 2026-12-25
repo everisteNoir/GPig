@@ -1,6 +1,8 @@
-// The uploaded coat image is too large for LocalStorage, so it lives in IndexedDB.
+import type { BreedName } from '../character/breeds';
+
+// The uploaded coat images are too large for LocalStorage, so they live in IndexedDB.
 const STORE = 'textures';
-const KEY = 'coat';
+const keyOf = (name: BreedName) => (name === 'u' ? 'coat' : `coat.${name}`);
 
 function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -23,6 +25,6 @@ function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => 
   });
 }
 
-export const saveImage = (image: Blob) => withStore('readwrite', (store) => store.put(image, KEY));
-export const loadImage = () => withStore<Blob | undefined>('readonly', (store) => store.get(KEY));
-export const deleteImage = () => withStore('readwrite', (store) => store.delete(KEY));
+export const saveImage = (name: BreedName, image: Blob) => withStore('readwrite', (store) => store.put(image, keyOf(name)));
+export const loadImage = (name: BreedName) => withStore<Blob | undefined>('readonly', (store) => store.get(keyOf(name)));
+export const deleteImage = (name: BreedName) => withStore('readwrite', (store) => store.delete(keyOf(name)));

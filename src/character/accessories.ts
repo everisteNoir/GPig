@@ -140,6 +140,28 @@ export function createTrafficCone(): Accessory {
   ], new THREE.Vector3(0, height, 0));
 }
 
+/** A rotating alarm light. Its dome and its beams are pieces of their own, because they shine and turn. */
+export function createSiren() {
+  const socket = accessory([
+    painted(new THREE.CylinderGeometry(0.235, 0.265, 0.075, 36).translate(0, 0.03, 0), 0x1c1c20),
+    painted(new THREE.TorusGeometry(0.215, 0.022, 10, 40).rotateX(Math.PI / 2).translate(0, 0.072, 0), 0x8a8f98),
+    painted(new THREE.CylinderGeometry(0.03, 0.03, 0.16, 10).translate(0, 0.14, 0), 0xd8dbe2),
+  ]);
+  const dome = mergeGeometries([
+    new THREE.CylinderGeometry(0.185, 0.2, 0.2, 36, 1, true).translate(0, 0.17, 0),
+    new THREE.SphereGeometry(0.185, 36, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.62, 1).translate(0, 0.27, 0),
+  ]);
+  // Two cones of light, back to back, that fade away from the lamp.
+  const long = 1.5;
+  const beams = mergeGeometries([0, 1].map((i) =>
+    new THREE.CylinderGeometry(0.34, 0.05, long, 24, 8, true).translate(0, long / 2, 0).rotateX(Math.PI / 2).rotateY(i * Math.PI).translate(0, 0.2, 0),
+  ));
+  const { array, count } = beams.getAttribute('position');
+  const colours = Array.from({ length: count }, (_, v) => [1, 0.05, 0.02, 0.6 * Math.max(0, 1 - Math.hypot(array[v * 3], array[v * 3 + 2]) / long) ** 1.5]);
+  beams.setAttribute('color', new THREE.Float32BufferAttribute(colours.flat(), 4));
+  return { socket, dome, beams };
+}
+
 export function createRubberDuck(): Accessory {
   const sway = (y: number) => 0.45 * Math.max(0, y / 0.42);
   const yellow = 0xf9cf2f;

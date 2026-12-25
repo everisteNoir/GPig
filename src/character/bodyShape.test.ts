@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BODY_KEYS, DEFAULT_BODY, parseBody, toShape, type BodySettings } from './bodySettings';
+import { BREEDS } from './breeds';
 import { DEFAULT_SHAPE, shapePoint, shapePositions, weldedNormals, weldIds, type BodyShape } from './bodyShape';
 import { LANDMARKS } from './guineaPigConfig';
 import { readTestModel } from './testModel';
@@ -43,6 +44,25 @@ describe('body shape', () => {
     for (let i = 0; i < before.length; i += 3) {
       expect(before[i] * after[i] + before[i + 1] * after[i + 1] + before[i + 2] * after[i + 2]).toBeGreaterThan(0.3);
     }
+  });
+});
+
+describe('the silly face', () => {
+  it('has no folds, whatever body it is on', () => {
+    const before = weldedNormals(weld, positions, index);
+    for (const body of [BREEDS.apolo.body, ...extremes]) {
+      const after = weldedNormals(weld, shapePositions(positions, toShape(body, 1)), index);
+      for (let i = 0; i < before.length; i += 3) {
+        expect(before[i] * after[i] + before[i + 1] * after[i + 1] + before[i + 2] * after[i + 2]).toBeGreaterThan(0.2);
+      }
+    }
+  });
+
+  it('has eyes further apart and a shorter muzzle, and leaves the feet alone', () => {
+    const [plain, silly] = [toShape(DEFAULT_BODY), toShape(DEFAULT_BODY, 1)];
+    expect(shapePoint(LANDMARKS.eyes[0], silly)[0]).toBeGreaterThan(shapePoint(LANDMARKS.eyes[0], plain)[0] + 0.05);
+    expect(shapePoint(LANDMARKS.nose, silly)[2]).toBeLessThan(shapePoint(LANDMARKS.nose, plain)[2] - 0.05);
+    for (const paw of [...LANDMARKS.hindPaws, ...LANDMARKS.frontPaws]) shapePoint(paw, silly).forEach((value, axis) => expect(value).toBeCloseTo(shapePoint(paw, plain)[axis], 1));
   });
 });
 

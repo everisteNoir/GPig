@@ -1,10 +1,10 @@
-import { BODY_KEYS, BODY_SLIDERS, DEFAULT_BODY, toShape, type BodySettings } from '../character/bodySettings';
-import type { GuineaPig } from '../character/loadGuineaPig';
+import { BODY_KEYS, BODY_SLIDERS, toShape } from '../character/bodySettings';
+import { BREEDS } from '../character/breeds';
+import type { Pet } from '../pet';
 import { saveBody } from '../storage/settingsStore';
 
-/** Connects the body shape sliders to the guinea pig and to local storage. */
-export function setupBodyPanel(pig: GuineaPig, initial: BodySettings): void {
-  const body = { ...initial };
+/** Connects the body shape sliders to local storage and to a guinea pig: the one that was last given to the function it returns. */
+export function setupBodyPanel(pet: Pet): (next: Pet) => void {
   const sliders = document.getElementById('sliders')!;
   const message = document.getElementById('body-message') as HTMLOutputElement;
 
@@ -13,12 +13,13 @@ export function setupBodyPanel(pig: GuineaPig, initial: BodySettings): void {
   const reshape = () => {
     if (pending) return;
     pending = true;
+    const { name, pig, body } = pet;
     requestAnimationFrame(() => {
       pending = false;
-      pig.setShape(toShape(body));
+      pig.setShape(toShape(body, BREEDS[name].face));
     });
   };
-  const save = (text: string) => (message.textContent = saveBody(body) ? text : `${text} (this browser will not remember it)`);
+  const save = (text: string) => (message.textContent = saveBody(pet.name, pet.body) ? text : `${text} (this browser will not remember it)`);
 
   const inputs = BODY_KEYS.map((key) => {
     const label = document.createElement('label');
@@ -30,15 +31,15 @@ export function setupBodyPanel(pig: GuineaPig, initial: BodySettings): void {
     input.setAttribute('aria-label', BODY_SLIDERS[key]);
 
     const show = () => {
-      input.value = String(body[key]);
-      value.textContent = `${body[key]}%`;
+      input.value = String(pet.body[key]);
+      value.textContent = `${pet.body[key]}%`;
     };
     input.addEventListener('input', () => {
-      body[key] = Number(input.value);
+      pet.body[key] = Number(input.value);
       show();
       reshape();
     });
-    input.addEventListener('change', () => save(`${BODY_SLIDERS[key]}: ${body[key]}%`));
+    input.addEventListener('change', () => save(`${BODY_SLIDERS[key]}: ${pet.body[key]}%`));
     show();
     label.append(name, value, input);
     sliders.append(label);
@@ -46,11 +47,16 @@ export function setupBodyPanel(pig: GuineaPig, initial: BodySettings): void {
   });
 
   document.getElementById('reset-body')!.addEventListener('click', () => {
-    Object.assign(body, DEFAULT_BODY);
+    Object.assign(pet.body, BREEDS[pet.name].body);
     for (const show of inputs) show();
     reshape();
     save('Back to the default shape.');
   });
 
   (document.getElementById('body-toggle') as HTMLButtonElement).disabled = false;
+  return (next) => {
+    pet = next;
+    message.textContent = '';
+    for (const show of inputs) show();
+  };
 }

@@ -90,9 +90,9 @@ export function createEyes(material: THREE.MeshStandardMaterial, geometry: THREE
           float lower = mix(-1.1, curve, uBlink);
           float covered = inside * max(smoothstep(upper - 0.08, upper + 0.08, fromEye.y), 1.0 - smoothstep(lower - 0.08, lower + 0.08, fromEye.y))
             * step(0.001, uBlink);
-          // Painting the coat is costly, so only do it next to a closing eye.
+          // Painting the coat is costly, so only do it next to a closing eye. A bare lid is a little darker and pinker than fur.
           vec3 skin = vec3(0.0);
-          if (uBlink > 0.0 && inside > 0.0) skin = uPattern == 0 ? texture2D(map, uLidUv[i]).rgb : coatPaint(uLidSpot[i]);
+          if (uBlink > 0.0 && inside > 0.0) skin = uPattern == 0 ? texture2D(map, uLidUv[i]).rgb : coatPaint(uLidSpot[i]) * vec3(0.72, 0.6, 0.55);
           float lash = (1.0 - smoothstep(0.09, 0.24, abs(fromEye.y - upper))) * inside * step(0.15, uBlink)
             * (1.0 - smoothstep(0.6, 0.9, abs(fromEye.x)));
           diffuseColor.rgb = mix(diffuseColor.rgb, skin * (0.93 + 0.07 * fromEye.y), covered);
@@ -117,6 +117,7 @@ export function createEyes(material: THREE.MeshStandardMaterial, geometry: THREE
       uniforms.uBlink.value = closed;
     },
     fit(shape: BodyShape, headPivot: THREE.Vector3) {
+      uniforms.uBallRadius.value.set(...EYEBALL_RADIUS).multiplyScalar(1 + 0.12 * shape.face);
       LANDMARKS.eyes.forEach((eye, i) => {
         uniforms.uEyes.value[i].set(...shapePoint(eye, shape));
         onHead[i].copy(uniforms.uEyes.value[i]).sub(headPivot);

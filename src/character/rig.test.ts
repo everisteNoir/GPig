@@ -101,6 +101,32 @@ describe('rig', () => {
     expect(lowest(reared)).toBeGreaterThan(lowest(rest) - 0.03);
   });
 
+  it('runs from its back into kicked-out hind legs in one smooth line, seen from the side', () => {
+    const bounding = (t: number) => ({ stand: 1, long: 0.5, boundSin: Math.sin(t * Math.PI * 2), boundCos: Math.cos(t * Math.PI * 2) });
+    const kicks: Record<string, Partial<Pose>> = {
+      'pushing off': bounding(0.48),
+      'taking off': bounding(0.55),
+      flying: { ...bounding(0.62), fly: 1 },
+      'lying flat out': { stand: -0.6, stretch: 0.6, flop: 1 },
+    };
+    for (const [name, kick] of Object.entries(kicks)) {
+      const points = posed({ ...REST_POSE, ...kick });
+      const isFoot = points.map((_, v) => BONE_NAMES[indices[v * 4]].includes('Paw'));
+      const shank = points.filter((_, v) => BONE_NAMES[indices[v * 4]].startsWith('hindLower'));
+      const low = shank.reduce((sum, { y }) => sum + y, 0) / shank.length;
+      const top = points.reduce((high, { y, z }) => (z < -1 ? Math.max(high, y) : high), -9);
+      // How far back it comes at each height, from the hind leg up to its back.
+      const line = Array.from({ length: Math.floor((top - low) / 0.05) }, (_, i) =>
+        points.reduce((back, { y, z }, v) => (!isFoot[v] && Math.abs(y - low - i * 0.05) < 0.03 ? Math.min(back, z) : back), 9),
+      );
+      const hollow = Math.max(...line.map((z, i) => z - Math.min(...line.slice(i))));
+      expect(hollow, name).toBeLessThan(0.05);
+      const slope = (i: number) => (Math.atan2(0.15, line[i + 3] - line[i]) * 180) / Math.PI;
+      const bends = Array.from({ length: line.length - 6 }, (_, i) => slope(i) - slope(i + 3));
+      expect(worst(bends), name).toBeLessThan(55);
+    }
+  });
+
   it('steps in diagonal pairs', () => {
     const [rest, stepping] = [posed(REST_POSE), posed({ ...REST_POSE, gaitSin: 1 })];
     const moved = (name: (typeof BONE_NAMES)[number]) => {

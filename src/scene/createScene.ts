@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { Spot } from '../behavior/pen';
 import type { Scenery, Space } from '../spaces/space';
 
 export function createScene(container: HTMLElement) {
@@ -26,9 +27,7 @@ export function createScene(container: HTMLElement) {
   const ambient = new THREE.HemisphereLight();
   const sun = new THREE.DirectionalLight();
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.camera.left = sun.shadow.camera.bottom = -2.5;
-  sun.shadow.camera.right = sun.shadow.camera.top = 2.5;
+  sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.normalBias = 0.03;
   sun.shadow.radius = 4;
   scene.add(ambient, sun, sun.target);
@@ -72,12 +71,17 @@ export function createScene(container: HTMLElement) {
 
   // Part of the window covered by a panel; the animal is framed in what is left.
   let covered = { right: 0, bottom: 0 };
+  let closer = 0;
+  /** Keeps the whole animal visible on narrow windows. */
+  const zoomOut = () => {
+    const { clientWidth, clientHeight } = container;
+    return Math.min((clientHeight - covered.bottom) / clientHeight, (clientWidth - covered.right) / clientHeight / 1.1, 1);
+  };
   const resize = () => {
     const { clientWidth, clientHeight } = container;
     renderer.setSize(clientWidth, clientHeight);
     camera.aspect = clientWidth / clientHeight;
-    // Keep the whole animal visible on narrow windows.
-    camera.zoom = Math.min((clientHeight - covered.bottom) / clientHeight, (clientWidth - covered.right) / clientHeight / 1.1, 1);
+    camera.zoom = zoomOut() * (1 + closer);
     camera.setViewOffset(clientWidth, clientHeight, covered.right / 2, covered.bottom / 2, clientWidth, clientHeight);
   };
   new ResizeObserver(resize).observe(container);
@@ -86,6 +90,14 @@ export function createScene(container: HTMLElement) {
   const setCovered = (right: number, bottom: number) => {
     covered = { right, bottom };
     resize();
+  };
+
+  /** Zooms in for the drama: 0 is not at all, 1 is twice as close. */
+  const punch = (amount: number) => {
+    if (amount === closer) return;
+    closer = amount;
+    camera.zoom = zoomOut() * (1 + closer);
+    camera.updateProjectionMatrix();
   };
 
   /** Draws at most this many pixels per CSS pixel. */
@@ -100,9 +112,16 @@ export function createScene(container: HTMLElement) {
     if (down !== shown) container.style.setProperty('--horizon', `${(shown = down)}%`);
   };
 
-  /** Keeps the animal in the picture and in the sunlight wherever it goes. Call every frame. */
-  const follow = (dt: number, pig: { x: number; z: number }) => {
+  /**
+   * Keeps an animal in the picture wherever it goes, together with the other one when that is
+   * near, and both of them in the sunlight. Call every frame.
+   */
+  const follow = (dt: number, one: Spot, other: Spot) => {
     const { target } = controls;
+    const apart = Math.hypot(one.x - other.x, one.z - other.z);
+    const middle = { x: (one.x + other.x) / 2, z: (one.z + other.z) / 2 };
+    const share = 1 - THREE.MathUtils.smoothstep(apart, 3, 5);
+    const pig = { x: one.x + (middle.x - one.x) * share, z: one.z + (middle.z - one.z) * share };
     const ease = 1 - Math.exp(-4.5 * dt);
     const [dx, dz] = [(pig.x - target.x) * ease, (pig.z - target.z) * ease];
     target.x += dx;
@@ -113,10 +132,13 @@ export function createScene(container: HTMLElement) {
     camera.updateMatrixWorld();
     [fog.near, fog.far] = haze.map((far) => far + controls.getDistance());
     placeSky();
-    sun.target.position.set(pig.x, 0, pig.z);
-    sun.position.set(pig.x + 3, 5, pig.z + 3);
-    scenery?.update(dt, pig, camera);
+    sun.target.position.set(middle.x, 0, middle.z);
+    sun.position.set(middle.x + 6, 10, middle.z + 6);
+    const reach = apart / 2 + 2.5;
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, bottom: -reach, top: reach });
+    sun.shadow.camera.updateProjectionMatrix();
+    scenery?.update(dt, pig, camera, [one, other]);
   };
 
-  return { renderer, scene, camera, setCovered, setSharpness, setGrass, controls, enter, follow };
+  return { renderer, scene, camera, setCovered, setSharpness, setGrass, controls, enter, follow, punch };
 }

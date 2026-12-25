@@ -7,13 +7,16 @@
     <title>Cavia</title>
   </head>
   <body>
-    <main id="scene" aria-label="A 3D guinea pig. Stroke or tap it to pet it. Drag around it to look, scroll to zoom."></main>
-    <div id="status" role="status">Waking up the guinea pig…</div>
+    <main id="scene" aria-label="Two 3D guinea pigs. Stroke or tap one to pet it. Drag around them to look, scroll to zoom."></main>
+    <div id="status" role="status">Waking up the guinea pigs…</div>
     <nav class="toolbar">
       <select id="space" class="panel toggle" aria-label="Space" disabled></select>
-      <button id="snap" class="panel toggle" type="button" aria-label="Snap a lettuce leaf: it comes running" disabled>Snap lettuce</button>
+      <button id="snap" class="panel toggle" type="button" aria-label="Snap a lettuce leaf: they come running" disabled>Snap lettuce</button>
       <button class="panel toggle" type="button" data-food="carrot" aria-label="Offer a carrot" disabled>Carrot</button>
       <button class="panel toggle" type="button" data-food="strawberry" aria-label="Offer a strawberry treat" disabled>Treat</button>
+      <select id="meme" class="panel toggle" aria-label="Dance" disabled>
+        <option value="">Dance…</option>
+      </select>
       <button id="body-toggle" class="panel toggle" type="button" data-panel="body-shape" aria-controls="body-shape" aria-expanded="false" disabled>
         Body
       </button>
@@ -25,6 +28,7 @@
       </button>
     </nav>
     <aside id="body-shape" class="panel drawer" aria-label="Body shape" hidden>
+      <p>Touch a guinea pig to choose it.</p>
       <div id="sliders"></div>
       <div class="buttons">
         <button id="reset-body" type="button">Reset shape</button>
@@ -32,6 +36,7 @@
       <output id="body-message" aria-live="polite"></output>
     </aside>
     <aside id="appearance" class="panel drawer" aria-label="Appearance" hidden>
+      <p>Touch a guinea pig to choose it.</p>
       <label>Hat <select id="hat"></select></label>
       <label>Glasses <select id="glasses"></select></label>
       <label>Extra <select id="extra"></select></label>

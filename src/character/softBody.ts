@@ -42,12 +42,11 @@ export function sagOf(positions: ArrayLike<number>, bones: ArrayLike<number>, we
   const result = new Float32Array((positions.length / 3) * 2);
   for (let v = 0; v < result.length / 2; v++) {
     const [x, y, z] = [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]];
-    // Legs do not sag, but the thigh goes along with the body.
-    let trunk = 1;
-    for (let i = v * 4; i < v * 4 + 4; i++) {
-      const name = BONE_NAMES[bones[i]];
-      trunk -= weights[i] * (/Paw|Lower/.test(name) ? 1 : /Upper/.test(name) ? 0.3 : 0);
-    }
+    // Legs do not sag. Knees and elbows stick out of the trunk's round section as it is: spread
+    // like the rest, they would stand off as flaps.
+    let trunk = 1 - smoothstep(1.02, 1.2, Math.hypot(x / 0.76, y / 0.73));
+    for (let i = v * 4; i < v * 4 + 4; i++) if (/Paw|Lower/.test(BONE_NAMES[bones[i]])) trunk -= weights[i];
+    trunk = Math.max(0, trunk);
     // From an ellipse to a rounded box.
     const low = Math.min(1, Math.max(0, -y / 0.76));
     const spread = Math.min(0.65, (1 - low * low) ** -0.3 - 1) * trunk * (1 - smoothstep(0.7, 0.95, z));

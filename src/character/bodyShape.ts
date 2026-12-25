@@ -11,10 +11,12 @@ export interface BodyShape {
   height: number;
   cheeks: number;
   neck: number;
+  /** 0 is the face the model was made with, 1 the silly one. */
+  face: number;
 }
 
 export const DEFAULT_SHAPE: BodyShape = {
-  length: 0, fullness: 0, belly: 0, width: 0, height: 0, cheeks: 0, neck: 0,
+  length: 0, fullness: 0, belly: 0, width: 0, height: 0, cheeks: 0, neck: 0, face: 0,
 };
 
 // The stretch is spread between the rump and the neck; everything ahead of NECK_Z keeps its shape.
@@ -48,6 +50,25 @@ function bulkOffset(x: number, y: number, z: number, shape: BodyShape): Point {
   return [dx, dy, 0];
 }
 
+/**
+ * The silly face: a tall round dome that runs straight on into a heavy throat and chest, with no
+ * neck in between. The muzzle is long and broad, and the eyes sit on the sides of the head.
+ */
+function sillyFace(x: number, y: number, z: number): Point {
+  const head = smoothstep(0.2, 0.7, z);
+  const muzzle = smoothstep(0.85, 1.25, z);
+  const [ear, eye] = [LANDMARKS.earCenters, LANDMARKS.eyes].map((spots, i) => Math.max(...spots.map((spot) => near(x, y, z, spot, i ? 0.08 : 0.12, i ? 0.32 : 0.34))));
+  const crown = head * smoothstep(0.2, 0.75, y);
+  const low = 1 - smoothstep(-0.3, 0.15, y);
+  const mouth = near(x, y, z, LANDMARKS.mouth, 0.04, 0.16);
+  const jowls = smoothstep(0.2, 0.55, z) * (1 - smoothstep(-0.4, 0.05, y)) * smoothstep(-0.86, -0.6, y);
+  return [
+    x * (0.07 * head + 0.26 * muzzle - 0.3 * mouth + 0.24 * jowls * (1 - muzzle)) + Math.sign(x) * smoothstep(0, 0.2, Math.abs(x)) * (0.06 * eye + 0.02 * ear),
+    0.12 * crown * Math.max(0, 1 - (x / 0.62) ** 2) - 0.1 * ear - 0.07 * muzzle * low - 0.03 * mouth,
+    -0.26 * Math.max(0, z - 0.98) - 0.05 * eye + 0.17 * jowls * smoothstep(0.35, 0.75, z) * (1 - smoothstep(-0.55, -0.28, y)),
+  ];
+}
+
 /** Deforms one point of the original model. Always call with original coordinates. */
 export function shapePoint([x, y, z]: Point, shape: BodyShape): Point {
   let paw = 0;
@@ -71,9 +92,17 @@ export function shapePoint([x, y, z]: Point, shape: BodyShape): Point {
   // A long body is a little lower than a ball.
   dy -= HEIGHT_LOSS_PER_LENGTH * shape.length * (1 - smoothstep(0, NECK_Z, z)) * smoothstep(0, 0.75, y);
 
+  let dz = 0;
+  if (shape.face > 0) {
+    const [fx, fy, fz] = sillyFace(x, y, z);
+    dx += fx * shape.face;
+    dy += fy * shape.face;
+    dz = fz * shape.face;
+  }
+
   const weight = stretchWeight(z) * (1 - paw) + stretchWeight(pawCentre[2]) * paw;
   // Re-centre so the longer animal still stands in the middle of the floor.
-  return [x + dx, y + dy, z - shape.length * weight + shape.length / 2];
+  return [x + dx, y + dy, z + dz - shape.length * weight + shape.length / 2];
 }
 
 export function shapePositions(base: ArrayLike<number>, shape: BodyShape): Float32Array {

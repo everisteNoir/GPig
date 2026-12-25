@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { parseBody } from './bodySettings';
+import { BREED_NAMES, BREEDS } from './breeds';
 import { COLOR_SLOTS, DEFAULT_COAT, parseCoat, randomCoat } from './coatSettings';
 
 describe('coat settings', () => {
@@ -10,6 +12,15 @@ describe('coat settings', () => {
   it('falls back to the default when storage is empty or damaged', () => {
     for (const bad of [null, '', 'not json', 'null', '42', '{"pattern":"plaid","colors":["red"],"furLength":"toString","seed":"x"}']) {
       expect(parseCoat(bad)).toEqual(DEFAULT_COAT);
+    }
+  });
+
+  it('gives each breed its own looks until they are changed', () => {
+    for (const name of BREED_NAMES) {
+      const { coat, body } = BREEDS[name];
+      expect(parseCoat(null, coat)).toEqual(coat);
+      expect(parseCoat(null, coat).colors).not.toBe(coat.colors);
+      expect(parseBody('{"cheeks":10}', body)).toEqual({ ...body, cheeks: 10 });
     }
   });
 
