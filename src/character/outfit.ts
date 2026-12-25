@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   createDisguise, createDonut, createFriedEgg, createGooglyEyes, createHeartGlasses, createPropellerCap, createRubberDuck,
-  createSantaHat, createScarf, createSunglasses, createTrafficCone, createWatermelon, createWing, NECK, painted, WAIST, type Accessory,
+  createSantaHat, createScarf, createSiren, createSunglasses, createTrafficCone, createWatermelon, createWing, NECK, painted, WAIST, type Accessory,
 } from './accessories';
 import { shapePoint, type BodyShape } from './bodyShape';
 import type { Coat } from './coat';
@@ -12,7 +12,7 @@ import type { SoftBody } from './softBody';
 
 export const HATS = {
   none: 'None', santa: 'Santa hat', cape: 'Hamster cape', propeller: 'Propeller cap', egg: 'Fried egg',
-  watermelon: 'Watermelon helmet', cone: 'Traffic cone', duck: 'Rubber duck',
+  watermelon: 'Watermelon helmet', cone: 'Traffic cone', duck: 'Rubber duck', siren: 'Alarm light',
 } as const;
 export const GLASSES = { none: 'None', sun: 'Sunglasses', hearts: 'Heart glasses', disguise: 'Disguise', googly: 'Googly eyes' } as const;
 export const EXTRAS = { none: 'None', scarf: 'Winter scarf', donut: 'Donut ring', wings: 'Angel wings' } as const;
@@ -55,12 +55,12 @@ const FROM_EAR = `distance(vec3(abs(vBase.x), vBase.yz), vec3(${EAR_X}, ${EAR_Y}
 export const ON_EAR = `${FROM_EAR} < 0.185`;
 const CLOTH = new THREE.Color(0.72, 0.27, 0.05);
 
-/** What the cape's hood carries: round ears and a sleepy little face. */
-function createHoodFace() {
-  const pieces: THREE.BufferGeometry[] = [];
+/** What the cape's hood carries: round ears and a sleepy little face, and the patches over the real ears. */
+function createHood() {
+  const [pieces, patches]: THREE.BufferGeometry[][] = [[], []];
   for (const side of [-1, 1]) {
     const patch = new THREE.SphereGeometry(1, 24, 16).scale(0.215, 0.235, 0.1).rotateX(-0.6).rotateY(side * 1.35).translate(side * 0.448, 0.54, 0.667);
-    pieces.push(painted(patch, CLOTH.clone().multiplyScalar(0.96)));
+    patches.push(painted(patch, CLOTH.clone().multiplyScalar(0.96)));
     const ear = (size: number, forward: number) =>
       new THREE.SphereGeometry(size, 20, 14).scale(1, 1, 0.42).translate(0, 0, forward).rotateX(-0.25).rotateY(side * 0.35).translate(side * 0.38, 0.79, 0.52);
     pieces.push(painted(ear(0.145, 0), 0xd98a3d), painted(ear(0.1, 0.035), 0xfbe6c8));
@@ -69,7 +69,7 @@ function createHoodFace() {
     pieces.push(painted(new THREE.SphereGeometry(0.045, 12, 8).scale(1, 0.35, 0.8).translate(side * 0.25, 0.722, 0.755), 0xf3a08c));
   }
   pieces.push(painted(new THREE.SphereGeometry(0.026, 12, 8).scale(1.2, 0.8, 1).translate(0, 0.715, 0.775), 0xd9776c));
-  return mergeGeometries(pieces);
+  return [mergeGeometries(pieces), mergeGeometries(patches)];
 }
 
 /** The cape is the body's own surface once more, a little further out, so it moves and stretches with it. */
@@ -172,6 +172,7 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
   // All of it is made in the original model's space, then hung on the head.
   const onHead = new THREE.Group();
   const { cap, propeller, height } = createPropellerCap();
+  const siren = createSiren();
   const place = (loose: ReturnType<typeof createLoose>, y: number, z: number, [x, turn, lean]: Point) => {
     loose.mesh.position.set(0, y, z);
     loose.mesh.rotation.set(x, turn, lean);
@@ -184,18 +185,25 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
     watermelon: place(createLoose(createWatermelon(), 0, 30), 0.6, 0.5, [-0.05, 0, 0]),
     cone: place(createLoose(createTrafficCone(), 0.2), 0.74, 0.54, [0.08, 0.35, -0.12]),
     duck: place(createLoose(createRubberDuck(), 0.16, 50), 0.7, 0.55, [0.06, 0, 0.05]),
+    siren: place(createLoose(siren.socket, 0, 40), 0.69, 0.55, [0.08, 0, 0]),
   };
   const rotor = new THREE.Mesh(propeller, cloth);
   rotor.position.y = height;
   hats.propeller.mesh.add(rotor);
+  const lamp = new THREE.MeshPhongMaterial({ color: 0xc4100c, emissive: 0xff1408, shininess: 90, specular: 0xffb0a0, transparent: true, opacity: 0.8 });
+  const dome = new THREE.Mesh(siren.dome, lamp);
+  const beams = new THREE.Mesh(siren.beams, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  dome.renderOrder = 11;
+  beams.renderOrder = 12;
+  hats.siren.mesh.add(dome, beams);
   const glasses = {
     sun: createLoose(createSunglasses(), 0, 90),
     hearts: createLoose(createHeartGlasses(), 0, 90),
     disguise: createLoose(createDisguise(), 0, 12),
     googly: createLoose(createGooglyEyes(), 0.085, 90),
   };
-  const hood = new THREE.Mesh(createHoodFace(), cloth);
-  onHead.add(hood, ...[...Object.values(hats), ...Object.values(glasses)].map((loose) => loose.mesh));
+  const [hood, patches] = createHood().map((geometry) => new THREE.Mesh(geometry, cloth));
+  onHead.add(hood, patches, ...[...Object.values(hats), ...Object.values(glasses)].map((loose) => loose.mesh));
   bones.head.add(onHead);
   const cape = createCape(mesh, coat, softBody, uBreeze);
   mesh.add(cape);
@@ -220,18 +228,21 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
 
   let lift = 0;
   let flap = 0;
+  let sweep = 0;
 
   const wear = (outfit: Outfit) => {
     for (const [name, { mesh: hat }] of Object.entries(hats)) hat.visible = outfit.hat === name;
     for (const [name, { mesh: pair }] of Object.entries(glasses)) pair.visible = outfit.glasses === name;
-    hood.visible = cape.visible = outfit.hat === 'cape';
+    hood.visible = patches.visible = cape.visible = outfit.hat === 'cape';
     donut.mesh.visible = outfit.extra === 'donut';
     scarf.mesh.visible = outfit.extra === 'scarf';
     back.visible = outfit.extra === 'wings';
     coat.furUniforms.uDressed.value = outfit.hat === 'cape' ? 1 : 0;
+    coat.alarm.set(0, 0, 0);
   };
   wear(NO_OUTFIT);
 
+  const onTop = [...Object.values(hats).map((hat) => hat.mesh), hood].map((mesh) => ({ mesh, y: mesh.position.y }));
   /** Puts a ring that was made for the original body round the body it has now. */
   const encircle = (ring: THREE.Object3D, { x, y, z }: { x: number; y: number; z: number }, shape: BodyShape, bone: THREE.Bone) => {
     const [side, top, bottom] = ([[x, 0, z], [0, y, z], [0, -y, z]] as Point[]).map((point) => shapePoint(point, shape));
@@ -244,7 +255,12 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
     fit(shape: BodyShape, headPivot: THREE.Vector3) {
       // The face keeps its shape and only moves along with a longer body.
       const [, , z] = shapePoint(LANDMARKS.nose, shape);
-      onHead.position.set(0, 0, z - LANDMARKS.nose[2]).sub(headPivot);
+      onHead.position.set(0, 0, z - LANDMARKS.nose[2] + 0.12 * shape.face).sub(headPivot);
+      // A silly face has a higher forehead, lower ears, and its eyes are further apart.
+      patches.position.y = -0.1 * shape.face;
+      patches.scale.x = 1 + 0.18 * shape.face;
+      for (const { mesh: hat, y } of onTop) hat.position.y = y + 0.1 * shape.face;
+      for (const { mesh: pair } of Object.values(glasses)) pair.scale.set(1 + 0.34 * shape.face, 1 + 0.12 * shape.face, 1);
       encircle(donut.mesh, WAIST, shape, bones.hips);
       encircle(scarf.mesh, NECK, shape, bones.chest);
       back.position.set(...shapePoint([0, 0.66, 0.02], shape)).sub(bones.chest.userData.pivot as THREE.Vector3);
@@ -258,6 +274,14 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
       }
       // Both turn lazily at rest and in earnest on a run.
       if (hats.propeller.mesh.visible) rotor.rotation.y += dt * (1.5 + 32 * flying);
+      if (hats.siren.mesh.visible) {
+        sweep += dt * 7;
+        beams.rotation.y = sweep;
+        // Two beams go round, so the light passes any one spot twice in a turn.
+        const flash = 0.6 + 0.4 * Math.sin(sweep * 2);
+        lamp.emissiveIntensity = 0.25 + 0.9 * flash;
+        coat.alarm.set(Math.sin(sweep), Math.cos(sweep), 1);
+      }
       if (back.visible) {
         flap += dt * (1.6 + 24 * flying);
         for (const { side, one } of wings) one.rotation.set(0.1, side * (0.75 - 0.25 * flying), side * ((0.1 + 0.4 * flying) * Math.sin(flap) - 0.05 + 0.12 * flying));

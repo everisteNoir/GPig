@@ -44,9 +44,19 @@ for (const leg of LEGS) {
   }
 }
 
-// The leg bones hang from the root: they are placed afresh in every pose.
+// The leg bones hang from the root: they are placed afresh in every pose. Only the upper ones,
+// which carry the flesh of the shoulder and haunch, stay with the body.
 const PARENTS = Object.fromEntries(BONE_NAMES.map((name) => [name, 'root'])) as Record<BoneName, BoneName | null>;
 Object.assign(PARENTS, { root: null, chest: 'hips', head: 'chest', earLeft: 'head', earRight: 'head', nose: 'head', jaw: 'head' });
+for (const leg of LEGS) PARENTS[leg.upper] = leg.end === 'front' ? 'chest' : 'hips';
+
+/** How far down the lower leg it comes out of the body. */
+const EXIT = 0.45;
+/** Where that is on the +X side. */
+export function legExit(end: 'front' | 'hind'): Point {
+  const { middle, paw } = LEG_JOINTS[end];
+  return middle.map((from, i) => from + (paw[i] - from) * EXIT) as unknown as Point;
+}
 
 /**
  * Moves the bones to the pivots of `shape`. Bones rest without rotation, so each
@@ -153,7 +163,7 @@ const FOOT_LENGTH = { front: 0.22, hind: 0.38 };
 export const BOUNDING = {
   // When a paw lands and for how much of the bound it stays down; `back` is how far behind its usual place it works.
   front: { lands: 0.68, stance: 0.36, back: 0, apart: 0.035, heel: 0.4, fold: 0.9, trail: 0, lift: 0.12 },
-  hind: { lands: 0.07, stance: 0.5, back: 0.14, apart: 0.012, heel: 1, fold: 1.2, trail: 0.3, lift: 0.16 },
+  hind: { lands: 0.01, stance: 0.56, back: 0.38, apart: 0.012, heel: 1, fold: 1.2, trail: 0.6, lift: 0.26 },
 };
 /** How far one bound carries the animal. */
 export const BOUND_LENGTH = 1.6;
@@ -167,7 +177,8 @@ function boundingPaw(t: number, { stance, back, heel, fold, trail, lift }: (type
   // Leaves the floor and meets it again already moving back with it, so nothing jerks.
   const speed = -BOUND_LENGTH * (1 - stance);
   return {
-    z: reach * (6 * s ** 2 - 4 * s ** 3 - 1) + speed * s * (2 * s - 1) * (s - 1) - trail * Math.sin(Math.PI * s) ** 2 - back,
+    // A trailing foot is stretched out behind soon after it pushed off.
+    z: reach * (6 * s ** 2 - 4 * s ** 3 - 1) + speed * s * (2 * s - 1) * (s - 1) - trail * Math.sin(Math.PI * s * (1.6 - 0.6 * s)) ** 2 - back,
     y: lift * Math.sin(Math.PI * s),
     tilt: (heel + fold * smoothstep(0, 0.35, s)) * (1 - smoothstep(0.4, 0.9, s)),
   };
@@ -176,7 +187,7 @@ function boundingPaw(t: number, { stance, back, heel, fold, trail, lift }: (type
 /** Where the feet are in the middle of a jump, measured from where the body would carry them, and how far they tip. */
 const AIRBORNE = {
   front: { x: -0.05, y: 0.16, z: 0.34, tilt: 0.5 },
-  hind: { x: -0.1, y: 0.3, z: -0.5, tilt: 1.9 },
+  hind: { x: -0.12, y: 0.3, z: -0.8, tilt: 1.9 },
 };
 
 /** Sitting up on its haunches: how far the hips tip back and move, and how the head and front paws make up for it. */
@@ -191,7 +202,16 @@ function solveLeg(bones: Record<BoneName, THREE.Bone>, leg: (typeof LEGS)[number
   const [restTop, restMiddle, restPaw] = [upper, lower, paw].map((bone) => bone.userData.pivot as THREE.Vector3);
   const [first, second] = [restTop.distanceTo(restMiddle), restMiddle.distanceTo(restPaw)];
   const along = target.clone().sub(top);
-  const reach = THREE.MathUtils.clamp(along.length(), Math.abs(first - second) + 0.001, first + second - 0.001);
+  const most = first + second;
+  let far = along.length();
+  // The hip gives a little when the paw is far off.
+  const give = leg.end === 'hind' ? 0.25 * smoothstep(0.8 * most, 1.4 * most, far) : 0;
+  top.addScaledVector(along, give / far);
+  far -= give;
+  // The last bit of the way takes ever longer: a knee or elbow that is pulled quite straight would snap.
+  const easy = leg.end === 'hind' ? 0.8 : 0.88;
+  if (far > easy * most) far = most * (0.98 - (0.98 - easy) * Math.exp((easy - far / most) / (0.98 - easy)));
+  const reach = THREE.MathUtils.clamp(far, Math.abs(first - second) + 0.001, most - 0.001);
   along.normalize();
   // How far along the line to the paw the middle joint sits, and how far off it.
   const near = (first * first - second * second + reach * reach) / (2 * reach);
@@ -202,11 +222,26 @@ function solveLeg(bones: Record<BoneName, THREE.Bone>, leg: (typeof LEGS)[number
   const middle = top.clone().addScaledVector(along, near).addScaledVector(bend, off);
   const end = top.clone().addScaledVector(along, reach);
 
-  upper.position.copy(top);
-  upper.quaternion.setFromUnitVectors(between.copy(restMiddle).sub(restTop).normalize(), middle.clone().sub(top).normalize());
   lower.position.copy(middle);
   lower.quaternion.setFromUnitVectors(between.copy(restPaw).sub(restMiddle).normalize(), end.clone().sub(middle).normalize());
   paw.position.copy(end);
+}
+
+/**
+ * Lets the flesh at the top of a leg follow when the leg reaches out, front ones forward and
+ * hind ones back, so that the body runs on into the leg instead of rounding off above it.
+ */
+function followLeg(bones: Record<BoneName, THREE.Bone>, leg: (typeof LEGS)[number], body: THREE.Matrix4): void {
+  const [upper, lower, paw] = [bones[leg.upper], bones[leg.lower], bones[leg.paw]];
+  const [top, middle, foot] = [upper, lower, paw].map((bone) => bone.userData.pivot as THREE.Vector3);
+  const carrier = bones[leg.end === 'front' ? 'chest' : 'hips'].userData.pivot as THREE.Vector3;
+  const exit = middle.clone().lerp(foot, EXIT);
+  // Where the leg comes out now, seen from the body.
+  const moved = exit.clone().sub(middle).applyQuaternion(lower.quaternion).add(lower.position).applyMatrix4(body.clone().invert()).add(carrier).sub(exit);
+  const follow = smoothstep(0, 0.22, leg.end === 'front' ? moved.z : -moved.z);
+  // Thinner towards the leg.
+  upper.scale.setScalar(1 - 0.25 * follow);
+  upper.position.copy(top).sub(exit).multiply(upper.scale).add(exit).addScaledVector(moved, follow).sub(carrier);
 }
 
 export function applyPose(bones: Record<BoneName, THREE.Bone>, pose: Pose): void {
@@ -228,7 +263,7 @@ export function applyPose(bones: Record<BoneName, THREE.Bone>, pose: Pose): void
   const spread = at(0.6);
   const arch = 0.06 * running - 0.2 * spread;
   // Chest up as the hind feet push, rump up as the front feet land.
-  const pitch = 0.24 * at(0.88) - pose.pitch;
+  const pitch = 0.3 * at(0.9) - pose.pitch;
   // Upright, its weight has to come over its hind feet, and its back stays round.
   const upright = smoothstep(0.3, 1, pose.rear);
   const slim = 0.07 * pose.long + 0.04 * running + 0.11 * spread;
@@ -275,12 +310,14 @@ export function applyPose(bones: Record<BoneName, THREE.Bone>, pose: Pose): void
     const swing = leg.pair * pose.gaitSin;
     const raised = leg.end === 'front' ? (leg.side === 'Left' ? pose.pawLift : pose.pawLiftRight) : 0;
     const scratch = leg.end === 'hind' && leg.side === 'Left' ? pose.scratch : 0;
-    const flopped = leg.end === 'hind' ? Math.abs(pose.flop) : 0;
+    const flat = Math.abs(pose.flop);
+    const flopped = leg.end === 'hind' ? flat : 0;
     // The paws are tucked in under a resting body, and spread with a long one.
     target.x -= Math.sign(target.x) * loaf * 0.05;
-    target.z += leg.end === 'front' ? pose.long * 0.24 - loaf * 0.1 : pose.long * -0.2;
-    target.x += scratch * 0.14 - (leg.end === 'hind' ? pose.flop * 0.12 : 0);
-    target.z -= flopped * 0.5;
+    target.z += leg.end === 'front' ? pose.long * 0.24 - loaf * 0.1 : pose.long * -0.42;
+    target.x += scratch * 0.3 - (leg.end === 'hind' ? pose.flop * 0.12 : 0);
+    // Lying flat out, the front paws are stretched forward and the hind ones back.
+    target.z += leg.end === 'front' ? flat * 0.25 : flat * -0.8;
     target.y += Math.max(0, leg.pair * pose.gaitCos) * 0.11 + raised * 0.1 + scratch * 0.3;
     // A walking foot lies flat until the end of its step. Then the heel comes up and the toes stay down.
     const behind = walking > 0 ? smoothstep(0.5, 1, -swing / walking) : 0;
@@ -312,6 +349,7 @@ export function applyPose(bones: Record<BoneName, THREE.Bone>, pose: Pose): void
       tilt += (AIRBORNE[leg.end].tilt - tilt) * pose.fly;
     }
     solveLeg(bones, leg, onBody(bones[leg.upper]), target);
+    followLeg(bones, leg, matrices[leg.end]);
     bones[leg.paw].rotation.x = tilt;
   }
 }

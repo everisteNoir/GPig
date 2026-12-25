@@ -8,6 +8,8 @@ export interface Cue {
   sound: Sound;
   /** From 0 to 1. */
   volume: number;
+  /** How high its voice is; 1 is as recorded. */
+  pitch?: number;
 }
 
 export interface Moment {
@@ -34,8 +36,8 @@ function footing({ gaitSin, gaitCos, boundSin, boundCos }: Pose): { feet: string
   return walking > 0.2 ? { feet: gaitCos > 0 ? 'one pair' : 'the other', volume: 0.5 * walking } : null;
 }
 
-/** Watches the guinea pig from frame to frame and tells which sounds it makes. */
-export function createCues() {
+/** Watches a guinea pig from frame to frame and tells which sounds it makes. One that is `slow` answers that many seconds later. */
+export function createCues(slow = 0) {
   let before: Moment | null = null;
   let purr = 0;
   /** Seconds until it whistles for the lettuce it has heard. */
@@ -47,7 +49,7 @@ export function createCues() {
     if (held(now.meal) === 'lettuce' && held(before?.meal) !== 'lettuce') cues.push({ sound: 'snap', volume: 1 });
     // Whistles for its food.
     else if (held(now.meal) && !held(before?.meal)) cues.push({ sound: 'wheek', volume: 1 });
-    if (now.behavior === 'perk' && before?.behavior !== 'perk') whistle = HEARS_AFTER;
+    if (now.behavior === 'perk' && before?.behavior !== 'perk') whistle = HEARS_AFTER + slow;
     whistle -= dt;
     if (whistle <= 0) {
       whistle = Infinity;

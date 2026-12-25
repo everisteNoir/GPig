@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import modelUrl from '../assets/guinea-pig/cavia.glb?url';
+import type { Breed } from './breeds';
 import { shapePoint, shapePositions, weldedNormals, weldIds, type BodyShape } from './bodyShape';
 import { createCoat } from './coat';
 import type { CoatSettings } from './coatSettings';
@@ -31,9 +32,10 @@ export interface GuineaPig {
   mouth(target: THREE.Vector3): THREE.Vector3;
   /**
    * Where a ray touches the animal, if it does: `base` is the spot on the original
-   * model, `at` the same spot as it is shaped now, in the mesh's own space.
+   * model, `at` the same spot as it is shaped now, in the mesh's own space, and `away`
+   * how far along the ray it is.
    */
-  pick(raycaster: THREE.Raycaster): { base: Point; at: THREE.Vector3 } | null;
+  pick(raycaster: THREE.Raycaster): { base: Point; at: THREE.Vector3; away: number } | null;
   /**
    * Call every frame with the spot being touched, if any: the soft body gives there,
    * and the hairs under the hand lie down and follow `lean`.
@@ -47,10 +49,20 @@ export interface GuineaPig {
   setCoatImage(image: ImageBitmap | null): void;
 }
 
-export async function loadGuineaPig(shape: BodyShape, anisotropy: number): Promise<GuineaPig> {
+type Model = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+
+/** Loads the model that every guinea pig is made from. */
+export async function loadModel(anisotropy: number): Promise<Model> {
   const gltf = await new GLTFLoader().loadAsync(modelUrl);
-  const source = gltf.scene.getObjectByProperty('type', 'Mesh') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-  const { geometry, material } = source;
+  const model = gltf.scene.getObjectByProperty('type', 'Mesh') as Model;
+  // The file has no normals, which the loader takes to mean flat facets. They are worked out for each animal instead.
+  model.material.flatShading = false;
+  if (model.material.map) model.material.map.anisotropy = anisotropy;
+  return model;
+}
+
+export function createGuineaPig(model: Model, breed: Breed, shape: BodyShape): GuineaPig {
+  const [geometry, material] = [model.geometry.clone(), model.material.clone()];
   // These positions are never changed: every deformation is derived from them.
   const base = geometry.getAttribute('position').array as Float32Array;
   const weld = weldIds(base);
@@ -60,13 +72,10 @@ export async function loadGuineaPig(shape: BodyShape, anisotropy: number): Promi
   geometry.setAttribute('basePosition', new THREE.BufferAttribute(base, 3));
   geometry.setAttribute('position', positions);
   geometry.setAttribute('normal', normals);
-  geometry.setAttribute('furAmount', new THREE.BufferAttribute(furAmounts(base), 1));
+  geometry.setAttribute('furAmount', new THREE.BufferAttribute(furAmounts(base, breed.fluff), 1));
   geometry.setAttribute('sag', new THREE.BufferAttribute(sagOf(base, geometry.getAttribute('skinIndex').array, geometry.getAttribute('skinWeight').array), 2));
   geometry.setAttribute('softness', new THREE.BufferAttribute(softnessOf(base), 1));
 
-  // The file has no normals, which the loader takes to mean flat facets. They are worked out here instead.
-  material.flatShading = false;
-  if (material.map) material.map.anisotropy = anisotropy;
   const coat = createCoat();
   const eyes = createEyes(material, geometry, base, coat);
   const softBody = createSoftBody();
@@ -129,7 +138,7 @@ export async function loadGuineaPig(shape: BodyShape, anisotropy: number): Promi
     object,
     setShape,
     setPose(pose) {
-      applyPose(bones, pose);
+      applyPose(bones, { ...pose, earLeft: pose.earLeft + breed.droop, earRight: pose.earRight + breed.droop });
       whiskers.twitch(pose.nose);
       softBody.settle(settled(pose));
     },
@@ -158,7 +167,7 @@ export async function loadGuineaPig(shape: BodyShape, anisotropy: number): Promi
       const { x, y, z } = hit.barycoord;
       const spot = [0, 1, 2].map((axis) => base[a * 3 + axis] * x + base[b * 3 + axis] * y + base[c * 3 + axis] * z) as unknown as Point;
       // (surface.worldToLocal would reset the matrix set above.)
-      return { base: spot, at: hit.point.applyMatrix4(surface.matrixWorld.clone().invert()) };
+      return { base: spot, at: hit.point.applyMatrix4(surface.matrixWorld.clone().invert()), away: hit.distance };
     },
     feel(dt, at, lean) {
       softBody.step(dt, squish ? at : null);

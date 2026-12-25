@@ -1,4 +1,4 @@
-export const PATTERNS = ['original', 'solid', 'bicolor', 'tricolor', 'dutch', 'patches', 'spotted', 'custom'] as const;
+export const PATTERNS = ['original', 'solid', 'bicolor', 'tricolor', 'dutch', 'patches', 'spotted', 'custom', 'honey'] as const;
 export type Pattern = (typeof PATTERNS)[number];
 
 export const PATTERN_NAMES: Record<Pattern, string> = {
@@ -10,6 +10,7 @@ export const PATTERN_NAMES: Record<Pattern, string> = {
   patches: 'Patches',
   spotted: 'Spotted',
   custom: 'My image',
+  honey: 'Honey',
 };
 
 /** What each colour slot paints, per pattern. An empty list means no colours to choose. */
@@ -22,6 +23,7 @@ export const COLOR_SLOTS: Record<Pattern, string[]> = {
   patches: ['Base', 'Patches'],
   spotted: ['Base', 'Spots'],
   custom: [],
+  honey: ['Coat', 'Face'],
 };
 
 export const SWATCHES = [
@@ -56,8 +58,8 @@ export const DEFAULT_COAT: CoatSettings = {
 const isKey = <T extends object>(table: T, key: unknown): key is keyof T => typeof key === 'string' && Object.hasOwn(table, key);
 const isColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 
-/** Reads saved settings, falling back to the default for anything missing or invalid. */
-export function parseCoat(json: string | null): CoatSettings {
+/** Reads saved settings, falling back to `standard` for anything missing or invalid. */
+export function parseCoat(json: string | null, standard: CoatSettings = DEFAULT_COAT): CoatSettings {
   let saved: Partial<Record<keyof CoatSettings, unknown>> = {};
   try {
     saved = JSON.parse(json ?? '{}') ?? {};
@@ -66,11 +68,11 @@ export function parseCoat(json: string | null): CoatSettings {
   }
   const colors = Array.isArray(saved.colors) ? saved.colors : [];
   return {
-    pattern: PATTERNS.includes(saved.pattern as Pattern) ? (saved.pattern as Pattern) : DEFAULT_COAT.pattern,
-    colors: DEFAULT_COAT.colors.map((fallback, i) => (isColor(colors[i]) ? colors[i] : fallback)) as CoatSettings['colors'],
-    seed: Number.isFinite(saved.seed) ? (saved.seed as number) : DEFAULT_COAT.seed,
-    furLength: isKey(FUR_LENGTHS, saved.furLength) ? saved.furLength : DEFAULT_COAT.furLength,
-    furDensity: isKey(FUR_DENSITIES, saved.furDensity) ? saved.furDensity : DEFAULT_COAT.furDensity,
+    pattern: PATTERNS.includes(saved.pattern as Pattern) ? (saved.pattern as Pattern) : standard.pattern,
+    colors: standard.colors.map((fallback, i) => (isColor(colors[i]) ? colors[i] : fallback)) as CoatSettings['colors'],
+    seed: Number.isFinite(saved.seed) ? (saved.seed as number) : standard.seed,
+    furLength: isKey(FUR_LENGTHS, saved.furLength) ? saved.furLength : standard.furLength,
+    furDensity: isKey(FUR_DENSITIES, saved.furDensity) ? saved.furDensity : standard.furDensity,
   };
 }
 
@@ -85,7 +87,7 @@ const PALETTES: CoatSettings['colors'][] = [
   ['#8b8783', '#f4efe6', '#3b3430'],
   ['#6e4224', '#e8cc9a', '#3b3430'],
 ];
-const RANDOM_PATTERNS: Pattern[] = ['solid', 'bicolor', 'tricolor', 'dutch', 'patches', 'spotted'];
+const RANDOM_PATTERNS: Pattern[] = ['solid', 'bicolor', 'tricolor', 'dutch', 'patches', 'spotted', 'honey'];
 
 export function randomCoat(current: CoatSettings, random: () => number = Math.random): CoatSettings {
   const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)];

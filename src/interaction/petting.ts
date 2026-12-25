@@ -1,29 +1,37 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { GuineaPig } from '../character/loadGuineaPig';
+import type { Pet } from '../pet';
 import type { Touch } from './reactions';
 import { regionAt } from './regions';
 
+/** A touch, and which of them it is on. */
+export type Contact = Touch & { pet: Pet };
+
 /**
- * A drag that starts on the guinea pig pets it; a drag that starts anywhere else
+ * A drag that starts on a guinea pig pets it; a drag that starts anywhere else
  * turns the camera. Works the same for mouse, pen and finger.
  */
-export function createPetting(element: HTMLElement, camera: THREE.Camera, controls: OrbitControls, pig: GuineaPig) {
+export function createPetting(element: HTMLElement, camera: THREE.Camera, controls: OrbitControls, pets: Pet[]) {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   let pettingId: number | null = null;
   // The latest pointer position that still has to be looked at.
   let pending: PointerEvent | null = null;
-  let touch: Touch | null = null;
+  let touch: Contact | null = null;
   // Kept until the next frame, so a tap shorter than a frame is not lost.
-  let tapped: Touch | null = null;
+  let tapped: Contact | null = null;
 
-  function pick(event: PointerEvent): Touch | null {
+  function pick(event: PointerEvent): Contact | null {
     const box = element.getBoundingClientRect();
     pointer.set(((event.clientX - box.left) / box.width) * 2 - 1, 1 - ((event.clientY - box.top) / box.height) * 2);
     raycaster.setFromCamera(pointer, camera);
-    const hit = pig.pick(raycaster);
-    return hit && { region: regionAt(hit.base), ...hit };
+    let nearest: Contact | null = null;
+    let away = Infinity;
+    for (const pet of pets) {
+      const hit = pet.pig.pick(raycaster);
+      if (hit && hit.away < away) [nearest, away] = [{ region: regionAt(hit.base), base: hit.base, at: hit.at, pet }, hit.away];
+    }
+    return nearest;
   }
 
   // In the capture phase, so the camera controls are already off when they see the event.
@@ -57,7 +65,7 @@ export function createPetting(element: HTMLElement, camera: THREE.Camera, contro
 
   return {
     /** What is being touched right now. Call once per frame. */
-    update(): Touch | null {
+    update(): Contact | null {
       if (pending) {
         const hit = pick(pending);
         pending = null;

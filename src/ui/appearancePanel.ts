@@ -1,15 +1,18 @@
 import { COLOR_SLOTS, PATTERN_NAMES, PATTERNS, randomCoat, SWATCHES, type CoatSettings, type Pattern } from '../character/coatSettings';
-import type { GuineaPig } from '../character/loadGuineaPig';
+import type { Pet } from '../pet';
 import { clearCoat, saveCoat } from '../storage/settingsStore';
 import { deleteImage, loadImage, saveImage } from '../storage/textureStore';
 import { prepareImage } from './coatImage';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** Connects the appearance panel to the guinea pig and to local storage. */
-export async function setupAppearancePanel(pig: GuineaPig, initial: CoatSettings): Promise<void> {
-  let coat = initial;
-  let hasImage = false;
+/**
+ * Dresses the guinea pigs in their saved coats, and connects the appearance panel to local
+ * storage and to one of them: the first, until another is given to the function it returns.
+ */
+export async function setupAppearancePanel(pets: Pet[]): Promise<(next: Pet) => void> {
+  let [pet] = pets;
+  const images = new Map<Pet, Blob>();
 
   const toggle = element<HTMLButtonElement>('appearance-toggle');
   const pattern = element<HTMLSelectElement>('pattern');
@@ -24,16 +27,22 @@ export async function setupAppearancePanel(pig: GuineaPig, initial: CoatSettings
 
   for (const value of PATTERNS) pattern.add(new Option(PATTERN_NAMES[value], value));
 
-  async function showImage(blob: Blob | undefined) {
+  async function setImage(owner: Pet, blob: Blob | undefined) {
+    if (blob) images.set(owner, blob);
+    else images.delete(owner);
+    owner.pig.setCoatImage(blob ? await createImageBitmap(blob) : null);
+  }
+
+  function renderPreview() {
+    const blob = images.get(pet);
     URL.revokeObjectURL(preview.src);
-    hasImage = blob !== undefined;
     preview.hidden = !blob;
     if (blob) preview.src = URL.createObjectURL(blob);
     else preview.removeAttribute('src');
-    pig.setCoatImage(blob ? await createImageBitmap(blob) : null);
   }
 
   function renderColors() {
+    const { coat, pig } = pet;
     colors.replaceChildren(
       ...COLOR_SLOTS[coat.pattern].map((name, slot) => {
         const row = document.createElement('fieldset');
@@ -71,36 +80,41 @@ export async function setupAppearancePanel(pig: GuineaPig, initial: CoatSettings
     );
   }
 
-  function update(text: string) {
-    pig.setCoat(coat);
-    pattern.value = coat.pattern;
-    length.value = coat.furLength;
-    density.value = coat.furDensity;
+  function render() {
+    pattern.value = pet.coat.pattern;
+    length.value = pet.coat.furLength;
+    density.value = pet.coat.furDensity;
     renderColors();
-    say(saveCoat(coat) ? text : `${text} (this browser will not remember it)`);
+    renderPreview();
+  }
+
+  function update(text: string, owner = pet) {
+    owner.pig.setCoat(owner.coat);
+    render();
+    say(saveCoat(owner.name, owner.coat) ? text : `${text} (this browser will not remember it)`);
   }
 
   function setColor(slot: number, hex: string, text: string) {
-    coat.colors[slot] = hex;
+    pet.coat.colors[slot] = hex;
     update(text);
   }
 
   pattern.addEventListener('change', () => {
     const chosen = pattern.value as Pattern;
-    if (chosen === 'custom' && !hasImage) {
-      pattern.value = coat.pattern;
+    if (chosen === 'custom' && !images.has(pet)) {
+      pattern.value = pet.coat.pattern;
       upload.click();
       return;
     }
-    coat.pattern = chosen;
+    pet.coat.pattern = chosen;
     update(`Pattern: ${PATTERN_NAMES[chosen]}`);
   });
   length.addEventListener('change', () => {
-    coat.furLength = length.value as CoatSettings['furLength'];
+    pet.coat.furLength = length.value as CoatSettings['furLength'];
     update(`Fur length: ${length.value}`);
   });
   density.addEventListener('change', () => {
-    coat.furDensity = density.value as CoatSettings['furDensity'];
+    pet.coat.furDensity = density.value as CoatSettings['furDensity'];
     update(`Fur density: ${density.value}`);
   });
 
@@ -108,34 +122,46 @@ export async function setupAppearancePanel(pig: GuineaPig, initial: CoatSettings
     const file = upload.files?.[0];
     upload.value = '';
     if (!file) return;
+    const owner = pet;
     try {
       const image = await prepareImage(file);
-      await showImage(image);
-      coat.pattern = 'custom';
-      const stored = await saveImage(image).then(
+      await setImage(owner, image);
+      owner.coat.pattern = 'custom';
+      const stored = await saveImage(owner.name, image).then(
         () => true,
         () => false,
       );
-      update(stored ? 'Your image is on the coat.' : 'Your image is on the coat, but could not be saved.');
+      update(stored ? 'Your image is on the coat.' : 'Your image is on the coat, but could not be saved.', owner);
     } catch (error) {
       say((error as Error).message);
     }
   });
 
   element('randomize').addEventListener('click', () => {
-    coat = randomCoat(coat);
-    update(`New coat: ${PATTERN_NAMES[coat.pattern]}`);
+    pet.coat = randomCoat(pet.coat);
+    update(`New coat: ${PATTERN_NAMES[pet.coat.pattern]}`);
   });
 
   element('reset').addEventListener('click', async () => {
-    await deleteImage().catch(() => {});
-    await showImage(undefined);
-    coat = clearCoat();
-    update('Back to the original coat.');
+    const owner = pet;
+    await deleteImage(owner.name).catch(() => {});
+    await setImage(owner, undefined);
+    owner.coat = clearCoat(owner.name);
+    update('Back to the original coat.', owner);
   });
 
-  await showImage(await loadImage().catch(() => undefined)).catch(() => {});
-  if (coat.pattern === 'custom' && !hasImage) coat.pattern = 'original';
-  update('');
+  await Promise.all(
+    pets.map(async (owner) => {
+      await setImage(owner, await loadImage(owner.name).catch(() => undefined)).catch(() => images.delete(owner));
+      if (owner.coat.pattern === 'custom' && !images.has(owner)) owner.coat.pattern = 'original';
+      owner.pig.setCoat(owner.coat);
+    }),
+  );
+  render();
   toggle.disabled = false;
+  return (next) => {
+    pet = next;
+    render();
+    say('');
+  };
 }

@@ -1,7 +1,9 @@
 import crunchUrl from '../assets/sounds/crunch.wav?url';
 import purrUrl from '../assets/sounds/purr.wav?url';
 import wheekUrl from '../assets/sounds/wheek.wav?url';
+import type { Show } from '../behavior/fight';
 import type { Cue, Sound } from './cues';
+import { TUNES, type Note } from './tunes';
 
 /** Where each clip lies in its recording: when it starts and how long it is, in seconds. */
 type Clip = [start: number, length: number];
@@ -25,8 +27,8 @@ async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffe
 
   const any = (clips: Clip[]) => clips[Math.floor(Math.random() * clips.length)];
   /** Plays a clip, never quite the same way twice. */
-  function play(recording: AudioBuffer, clip: Clip, volume: number) {
-    const source = new AudioBufferSourceNode(context, { buffer: recording, playbackRate: vary(1, 0.05) });
+  function play(recording: AudioBuffer, clip: Clip, volume: number, pitch = 1) {
+    const source = new AudioBufferSourceNode(context, { buffer: recording, playbackRate: pitch * vary(1, 0.05) });
     source.connect(new GainNode(context, { gain: volume })).connect(master);
     source.start(0, ...clip);
   }
@@ -49,23 +51,103 @@ async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffe
     source.stop(start + length);
   }
 
-  const sounds: Record<Sound, (volume: number) => void> = {
+  /** A tone that glides from one frequency to another as it dies away. */
+  function tone(band: AudioNode, type: OscillatorType, [from, to]: [number, number], volume: number, start: number, length: number) {
+    const gain = new GainNode(context, { gain: 0 });
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(volume, start + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+    const source = new OscillatorNode(context, { type, frequency: from });
+    source.frequency.setValueAtTime(from, start);
+    source.frequency.exponentialRampToValueAtTime(to, start + Math.min(length, 0.25));
+    source.connect(gain).connect(band);
+    source.start(start);
+    source.stop(start + length);
+  }
+  function hiss(band: AudioNode, type: BiquadFilterType, frequency: number, volume: number, start: number, length: number) {
+    const source = new AudioBufferSourceNode(context, { buffer: noise });
+    const gain = new GainNode(context, { gain: 0 });
+    gain.gain.setValueAtTime(volume, start);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+    source.connect(new BiquadFilterNode(context, { type, frequency })).connect(gain).connect(band);
+    source.start(start, 0.1, length);
+  }
+  const notes: Record<Note['sound'], (band: AudioNode, pitch: number, volume: number, start: number) => void> = {
+    sing(band, pitch, volume, start) {
+      const source = new AudioBufferSourceNode(context, { buffer: wheek, playbackRate: 2 ** (pitch / 12) });
+      source.connect(new GainNode(context, { gain: 0.45 * volume })).connect(band);
+      source.start(start, ...SQUEAKS[0]);
+    },
+    kick: (band, _, volume, start) => tone(band, 'sine', [130, 45], 0.5 * volume, start, 0.16),
+    hat: (band, _, volume, start) => hiss(band, 'highpass', 7000, 0.12 * volume, start, 0.05),
+    bell: (band, _, volume, start) => [1870, 2790, 4210].forEach((frequency, i) => tone(band, 'sine', [frequency, frequency], (0.2 * volume) / (i + 1), start, 0.7)),
+    // A hollow head, a fist, an open hand and a spring.
+    bonk(band, pitch, volume, start) {
+      const high = 2 ** (pitch / 12);
+      tone(band, 'sine', [620 * high, 330 * high], 0.7 * volume, start, 0.2);
+      tone(band, 'triangle', [1500 * high, 900 * high], 0.25 * volume, start, 0.07);
+    },
+    punch(band, _, volume, start) {
+      tone(band, 'sine', [210, 48], 0.9 * volume, start, 0.22);
+      hiss(band, 'lowpass', 900, 0.8 * volume, start, 0.09);
+    },
+    slap(band, _, volume, start) {
+      hiss(band, 'bandpass', 1900, 1.1 * volume, start, 0.07);
+      hiss(band, 'highpass', 4200, 0.4 * volume, start, 0.03);
+    },
+    boing(band, pitch, volume, start) {
+      const [gain, source] = [new GainNode(context, { gain: 0 }), new OscillatorNode(context, { type: 'triangle' })];
+      const low = 150 * 2 ** (pitch / 12);
+      // It wobbles about a rising note.
+      for (let i = 0; i <= 24; i++) source.frequency.setValueAtTime(low * (1 + i / 14) * (1 + 0.22 * Math.sin(i * 1.9)), start + i * 0.025);
+      gain.gain.setValueAtTime(0.45 * volume, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.6);
+      source.connect(gain).connect(band);
+      source.start(start);
+      source.stop(start + 0.6);
+    },
+    boom: (band, _, volume, start) => tone(band, 'sine', [95, 36], 0.8 * volume, start, 1.3),
+    horn(band, pitch, volume, start) {
+      const dull = new BiquadFilterNode(context, { type: 'lowpass', frequency: 1100 });
+      dull.connect(band);
+      const frequency = 220 * 2 ** (pitch / 12);
+      tone(dull, 'sawtooth', [frequency, frequency], 0.16 * volume, start, 0.9);
+    },
+  };
+  /** The tune that is playing, on a volume knob of its own. */
+  let band: { name: Show; gain: GainNode } | null = null;
+
+  const sounds: Record<Sound, (volume: number, pitch: number) => void> = {
     // One loud crack, then the crisp rib tearing.
     snap(volume) {
       puff('highpass', 2600, 0.7 * volume, 0.035);
       puff('bandpass', 1500, 0.8 * volume, 0.06);
       for (let i = 0; i < 6; i++) puff('bandpass', 3400, vary(0.24, 0.5) * volume, 0.025, 0.05 + i * 0.022);
     },
-    wheek: (volume) => play(wheek, any(WHEEKS), 0.8 * volume),
-    squeak: (volume) => play(wheek, any(SQUEAKS), 0.35 * volume),
+    wheek: (volume, pitch) => play(wheek, any(WHEEKS), 0.8 * volume, pitch),
+    squeak: (volume, pitch) => play(wheek, any(SQUEAKS), 0.35 * volume, pitch),
     crunch: (volume) => play(crunch, BITES[bite++ % BITES.length], 0.7 * volume),
     sniff: (volume) => puff('bandpass', 4200, 0.035 * volume, 0.07),
     step: (volume) => puff('lowpass', 380, 0.3 * volume, 0.06),
   };
 
   return {
-    play({ sound, volume }: Cue) {
-      sounds[sound](volume);
+    play({ sound, volume, pitch = 1 }: Cue) {
+      sounds[sound](volume, pitch);
+    },
+    /** Plays what goes with a dance or a fight that has been going on for `shown` seconds. It stops when they do. */
+    accompany(name: Show | null, shown: number) {
+      if (name === (band?.name ?? null)) return;
+      if (band) {
+        const { gain } = band;
+        gain.gain.setTargetAtTime(0, context.currentTime, 0.05);
+        setTimeout(() => gain.disconnect(), 400);
+      }
+      band = name && { name, gain: new GainNode(context, { gain: 1 }) };
+      if (!band || !name) return;
+      band.gain.connect(master);
+      const start = context.currentTime - shown;
+      for (const { at, sound, pitch, volume } of TUNES[name]) if (at >= shown - 0.05) notes[sound](band.gain, pitch, volume, Math.max(context.currentTime, start + at));
     },
     setPurr(amount: number) {
       // Each purr starts from its beginning, so that it answers the hand at once.
@@ -112,7 +194,7 @@ export function createSounds() {
         wake();
       } else void context?.suspend();
     },
-    update(cues: Cue[], purr: number) {
+    update(cues: Cue[], purr: number, show: Show | null, shown: number) {
       if (!voice || context?.state !== 'running') {
         const calls = cues.filter(({ sound }) => sound === 'snap' || sound === 'wheek');
         if (calls.length) [late, lateSince] = [[...late, ...calls], performance.now()];
@@ -123,6 +205,7 @@ export function createSounds() {
       late = [];
       cues.forEach(voice.play);
       voice.setPurr(purr);
+      voice.accompany(show, shown);
     },
   };
 }

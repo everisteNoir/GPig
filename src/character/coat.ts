@@ -32,6 +32,7 @@ uniform int uPattern;
 uniform vec3 uColors[3];
 uniform float uSeed;
 uniform float uDressed;
+uniform vec3 uAlarm; // the way the beams of the alarm light point, and whether it is on
 uniform sampler2D uImage;
 uniform highp sampler3D uNoise;
 varying vec3 vBase;
@@ -96,10 +97,23 @@ vec3 coatPaint(vec3 p) {
     colour = texture2D(uImage, p.zy * 0.6 + 0.5).rgb * weight.x
       + texture2D(uImage, p.xz * 0.6 + 0.5).rgb * weight.y
       + texture2D(uImage, p.xy * 0.6 + 0.5).rgb * weight.z;
+  } else if (uPattern == 8) {
+    // A warm smudge that runs from the brow down to the nose, and pale cheeks and belly.
+    float across = abs(p.x) + 0.1 * (coatNoise(p * 9.0) - 0.5);
+    float smudge = smoothstep(0.62, 0.9, p.z) * (1.0 - smoothstep(0.08, 0.3 - 0.1 * smoothstep(0.35, -0.1, p.y), across)) * smoothstep(-0.24, -0.1, p.y);
+    colour = mix(colour, uColors[1], 0.72 * smudge);
+    colour = mix(colour, mix(uColors[0], vec3(1.0), 0.45), 0.7 * smoothstep(0.1, -0.35, p.y));
   }
 
   // Fine streaks along the body and a slightly darker underside.
   return colour * (0.9 + 0.2 * coatNoise(p * vec3(42.0, 42.0, 11.0))) * mix(0.86, 1.0, smoothstep(-0.7, -0.2, p.y));
+}
+
+/** The alarm light sweeps over its head and shoulders. */
+vec3 alarmed(vec3 colour, vec3 p) {
+  vec3 from = p - vec3(0.0, 0.85, 0.55);
+  float lit = (1.0 - smoothstep(0.15, 1.5, length(from))) * (0.25 + 0.75 * pow(abs(dot(normalize(from.xz + 0.001), uAlarm.xy)), 3.0));
+  return mix(colour, vec3(1.0, 0.04, 0.02) * (0.35 + 0.65 * max(colour.r, colour.g)), 0.8 * lit * uAlarm.z);
 }
 
 vec3 applyCoat(vec3 photo, vec3 p) {
@@ -107,8 +121,14 @@ vec3 applyCoat(vec3 photo, vec3 p) {
   // The face's own skin comes from the photo; the feet are plain pink.
   float fur = smoothstep(0.85, 1.15, vSkin);
   vec3 skin = mix(vec3(0.5, 0.25, 0.2), photo, vTextured);
+  // A paler, browner nose and mouth go with the honey coat.
   vec3 painted = coatPaint(p);
-  painted = mix(painted, painted * vec3(0.82, 0.6, 0.55), vEar);
+  if (uPattern == 8) {
+    skin = mix(skin, dot(skin, vec3(0.3, 0.5, 0.2)) * vec3(1.35, 0.92, 0.82), 0.7);
+    // Its lips are the colour of the fur round them, so that only the line between them shows.
+    if (p.z > 1.0) skin = mix(skin, painted * vec3(0.5, 0.43, 0.4), 0.85 * (1.0 - smoothstep(-0.12, -0.09, p.y)));
+    painted = mix(painted, vec3(0.4, 0.21, 0.16), 0.75 * vEar);
+  } else painted = mix(painted, painted * vec3(0.82, 0.6, 0.55), vEar);
   painted = mix(skin, painted, fur);
   return uPattern == 0 ? mix(painted, photo, vTextured) : painted;
 }
@@ -129,13 +149,15 @@ varying float vEar;
 `;
 
 /** The shader line that writes the coat colour. */
-export const COAT_LINE = 'diffuseColor.rgb = applyCoat(diffuseColor.rgb, vBase);';
+export const COAT_LINE = 'diffuseColor.rgb = applyCoat(diffuseColor.rgb, vBase);\nif (uAlarm.z > 0.0) diffuseColor.rgb = alarmed(diffuseColor.rgb, vBase);';
 
 export interface Coat {
   /** Adds the coat colouring to a shader that declares `vBase` through this call. */
   patch(shader: THREE.WebGLProgramParametersWithUniforms): void;
   apply(settings: CoatSettings): void;
   setImage(image: ImageBitmap | null): void;
+  /** Which way the beams of the alarm light point (x and z), and 1 while it is worn. */
+  alarm: THREE.Vector3;
   furUniforms: {
     uFurLength: { value: number };
     uThickness: { value: number };
@@ -152,6 +174,7 @@ export function createCoat(): Coat {
     uColors: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
     uSeed: { value: 1 },
     uImage: { value: null as THREE.Texture | null },
+    uAlarm: { value: new THREE.Vector3() },
     uNoise: { value: createNoiseTexture() },
     uSkinCentres: { value: SKIN_AREAS.map((area) => new THREE.Vector3(...area.centre)) },
     uSkinRadii: { value: SKIN_AREAS.map((area) => new THREE.Vector3(...area.radii)) },
@@ -161,6 +184,7 @@ export function createCoat(): Coat {
 
   return {
     furUniforms,
+    alarm: uniforms.uAlarm.value,
     patch(shader) {
       Object.assign(shader.uniforms, uniforms, { uDressed: furUniforms.uDressed });
       shader.vertexShader = shader.vertexShader

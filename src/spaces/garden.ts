@@ -219,8 +219,8 @@ function createLawn(anisotropy: number): THREE.Mesh {
   });
 }
 
-/** Tufts of real blades. They stir in the wind and bend away from the animal. */
-function createTufts(uniforms: { uTime: { value: number }; uPig: { value: THREE.Vector3 } }): THREE.InstancedMesh {
+/** Tufts of real blades. They stir in the wind and bend away from the animals. */
+function createTufts(uniforms: { uTime: { value: number }; uPigs: { value: THREE.Vector2[] } }): THREE.InstancedMesh {
   const [positions, normals]: number[][] = [[], []];
   const random = seeded(11);
   for (let i = 0; i < 5; i++) {
@@ -240,7 +240,7 @@ function createTufts(uniforms: { uTime: { value: number }; uPig: { value: THREE.
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec3 uPig;\nvarying float vTall;')
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec2 uPigs[2];\nvarying float vTall;')
       // Both sides of a blade face the sky.
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vTall = position.y;`)
@@ -248,10 +248,12 @@ function createTufts(uniforms: { uTime: { value: number }; uPig: { value: THREE.
         vec4 blade = instanceMatrix * vec4(transformed, 1.0);
         float bent = position.y * position.y;
         blade.xz += bent * 0.05 * vec2(sin(uTime * 1.7 + blade.x * 0.9 + blade.z * 0.4), cos(uTime * 1.3 + blade.z * 0.8));
-        vec2 away = blade.xz - uPig.xz;
-        float pushed = 1.0 - smoothstep(0.55, 1.15, length(away));
-        blade.xz += normalize(away + 0.001) * pushed * bent * 0.18;
-        blade.y *= 1.0 - 0.6 * pushed * bent;
+        for (int i = 0; i < 2; i++) {
+          vec2 away = blade.xz - uPigs[i];
+          float pushed = 1.0 - smoothstep(0.55, 1.15, length(away));
+          blade.xz += normalize(away + 0.001) * pushed * bent * 0.18;
+          blade.y *= 1.0 - 0.6 * pushed * bent;
+        }
         vec4 mvPosition = viewMatrix * blade;
         gl_Position = projectionMatrix * mvPosition;`);
     shader.fragmentShader = shader.fragmentShader
@@ -300,8 +302,8 @@ export const garden: Space = {
     const builder = createBuilder();
     for (const part of [addFence, addTunnel, addHouse, addHay, addBottle, addPlants]) part(builder);
     addLogs(builder, pen);
-    // Where the animal is, for the grass.
-    const uniforms = { uTime: { value: 0 }, uPig: { value: new THREE.Vector3() } };
+    // Where the animals are, for the grass.
+    const uniforms = { uTime: { value: 0 }, uPigs: { value: [new THREE.Vector2(), new THREE.Vector2()] } };
     const seeThrough = createSeeThrough(
       new THREE.MeshLambertMaterial({ vertexColors: true }),
       `away > ${(FENCE + 0.9).toFixed(2)} || (away > ${(FENCE - 0.15).toFixed(2)} && vAt.y < 1.62)`,
@@ -317,9 +319,9 @@ export const garden: Space = {
         tufts.count = Math.round(all * amount);
         tufts.visible = amount > 0;
       },
-      update(dt, pig, camera) {
+      update(dt, pig, camera, all) {
         uniforms.uTime.value += dt;
-        uniforms.uPig.value.set(pig.x, 0, pig.z);
+        uniforms.uPigs.value.forEach((spot, i) => spot.set(all[i].x, all[i].z));
         seeThrough.look(pig, camera);
       },
     };
