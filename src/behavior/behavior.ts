@@ -1,0 +1,652 @@
+import { smoothstep } from '../character/math';
+import { BOUND_LENGTH, BOUNDING, REST_POSE, STRIDE, type Pose } from '../character/rig';
+import { LANDING, TAKEOFF, type Pen, type Spot, type Stand } from './pen';
+
+export type Food = 'carrot' | 'strawberry' | 'lettuce';
+
+/** What it is eating, offered or found: how far it has come to the mouth, and how much is left, from 0 to 1. */
+export interface Meal {
+  kind: Food | 'grass' | 'hay';
+  reach: number;
+  left: number;
+  /** Where it is held out while the animal is still on its way to it. */
+  at?: Spot;
+}
+
+export const BEHAVIORS = [
+  'wander', 'run', 'look', 'sniff', 'rear', 'stretch', 'scratch', 'shake', 'shuffle',
+  'groom', 'wash', 'popcorn', 'relax', 'sleep', 'wake',
+  'graze', 'hay', 'drink', 'hide', 'warm', 'freeze', 'strut', 'flop', 'perk', 'come',
+] as const;
+export type Behavior = (typeof BEHAVIORS)[number];
+
+interface Action {
+  name: Behavior | 'eat';
+  /** Seconds since it began, and how long it lasts. */
+  t: number;
+  length: number;
+  /** -1 or 1: the side it turns to. */
+  side: number;
+  /** 0 to 1: how big a movement, or for waking, how deep the sleep was. */
+  size: number;
+  food?: Food;
+  /** The places it still has to go through before it can begin, and whether it runs there. */
+  path: Spot[];
+  hurry: boolean;
+  /** The way it has to be facing before it can begin. */
+  face?: number;
+}
+
+/**
+ * A jump: seconds since it left the floor, how long and how high it goes, how far it twists
+ * on the way, and how far out of step it was when it took off.
+ */
+interface Leap {
+  t: number;
+  length: number;
+  height: number;
+  twist: number;
+  slip: number;
+}
+
+type Frame = Partial<Pose> & { blink?: number };
+
+// What to do when left alone. `rest` is how long before the same thing may come again.
+const CHOICES: { name: Behavior; weight: number; rest: number; length: [number, number] }[] = [
+  { name: 'wander', weight: 4, rest: 4.5, length: [0.3, 0.6] },
+  { name: 'run', weight: 3, rest: 14, length: [7, 14] },
+  { name: 'graze', weight: 2.5, rest: 8, length: [5.2, 10.4] },
+  { name: 'hay', weight: 1.6, rest: 25, length: [5.2, 10.4] },
+  { name: 'drink', weight: 1, rest: 35, length: [3, 4.5] },
+  { name: 'hide', weight: 1, rest: 35, length: [4, 7] },
+  { name: 'warm', weight: 2, rest: 30, length: [7, 12] },
+  { name: 'freeze', weight: 0.8, rest: 20, length: [1.6, 2.6] },
+  { name: 'strut', weight: 0.8, rest: 25, length: [3, 4.5] },
+  { name: 'flop', weight: 0.8, rest: 30, length: [5, 8] },
+  { name: 'look', weight: 2.5, rest: 8, length: [3, 5] },
+  { name: 'sniff', weight: 2, rest: 8, length: [1.8, 3] },
+  { name: 'rear', weight: 2, rest: 14, length: [2.5, 4] },
+  { name: 'stretch', weight: 1.2, rest: 20, length: [2.2, 2.8] },
+  { name: 'scratch', weight: 1, rest: 22, length: [1.6, 2.4] },
+  { name: 'shake', weight: 0.8, rest: 15, length: [0.9, 1.1] },
+  { name: 'shuffle', weight: 0.8, rest: 15, length: [1.5, 2.2] },
+  { name: 'groom', weight: 1.2, rest: 25, length: [3, 4.5] },
+  { name: 'wash', weight: 1.2, rest: 25, length: [3, 4] },
+  { name: 'popcorn', weight: 1.2, rest: 20, length: [0.9, 1.35] },
+  { name: 'relax', weight: 0, rest: 20, length: [4, 6] },
+  { name: 'sleep', weight: 1.5, rest: 60, length: [12, 22] },
+  // Only when it hears its food.
+  { name: 'perk', weight: 0, rest: 0, length: [0.95, 0.95] },
+  { name: 'come', weight: 0, rest: 0, length: [0, 0] },
+];
+
+/** Extra weight for the next choice after something the user did. */
+const AFTER: Record<'petted' | 'ate' | 'treated', Partial<Record<Behavior, number>>> = {
+  petted: { relax: 6, flop: 4, popcorn: 2, strut: 2 },
+  ate: { wash: 10, sniff: 2 },
+  treated: { popcorn: 10, wash: 3 },
+};
+
+/** Seconds without any attention before it may doze off. */
+const SLEEPY_AFTER = 25;
+const HOP = 0.45;
+/** `reach` is how far the legs swing, 1 being fully stretched out. */
+const WALK = { speed: 1, reach: 0.75 };
+const RUN_SPEED = 4.8;
+const TURN_SPEED = 2.6;
+const RUN_TURN_SPEED = 4.4;
+/** It never runs the last bit, so that it stops where it means to. */
+const SLOW_DOWN = 1.5;
+/** In the air both pairs of feet are off the floor: from the hind feet's last touch to the front feet's first. */
+const AIRBORNE = { from: BOUNDING.hind.lands + BOUNDING.hind.stance, to: BOUNDING.front.lands };
+/** Seconds to pull up one stalk of grass or hay and eat it. */
+const STALK = 2.6;
+const ARRIVE = 0.9;
+/** How far in front of its middle its mouth is. */
+const MOUTH = 1.5;
+const MEALS: Record<Food, { inspect: number; chewing: number; bites: number }> = {
+  carrot: { inspect: 0.8, chewing: 3.6, bites: 7 },
+  // A treat gets a curious look first.
+  strawberry: { inspect: 1.8, chewing: 2.8, bites: 4 },
+  // It has run all this way for it.
+  lettuce: { inspect: 0.1, chewing: 4, bites: 9 },
+};
+const SWALLOW = 0.8;
+
+const wave = (t: number, perSecond: number) => Math.sin(t * perSecond * Math.PI * 2);
+/** The shortest way round from one direction to another, in radians. */
+const angle = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+/** Rises from 0 to 1 and back again between `from` and `to`. */
+const bump = (t: number, from: number, to: number) => (t > from && t < to ? Math.sin((Math.PI * (t - from)) / (to - from)) : 0);
+
+/** How much of its stalk is left `t` seconds into feeding. */
+const stalkLeft = (t: number) => ((t % STALK) < 0.5 ? 0 : 1 - smoothstep(0.7, STALK - 0.1, t % STALK));
+
+const MOVES: Record<Behavior, (action: Action) => Frame> = {
+  // Getting about is the same for every behaviour: see `update`.
+  wander: ({ t }) => ({ nose: 0.6 * wave(t, 6) }),
+  run: () => ({}),
+  // Head down in the grass; lifts it a little to chew.
+  graze({ t }) {
+    const chewing = smoothstep(0.4, 0.7, t % STALK) * (1 - smoothstep(STALK - 0.4, STALK, t % STALK));
+    const down = 1 - 0.45 * chewing;
+    return { rear: -0.2 * down, stand: 0.25, headPitch: 0.34 * down, chew: chewing * wave(t, 5), nose: 0.4 * wave(t, 6), blink: 0.15 };
+  },
+  hay({ t }) {
+    const chewing = smoothstep(0.4, 0.7, t % STALK) * (1 - smoothstep(STALK - 0.4, STALK, t % STALK));
+    return { stretch: 0.5 * (1 - chewing), stand: 0.3, headPitch: 0.12 - 0.12 * chewing, headYaw: 0.1 * wave(t, 1 / STALK / 2), chew: chewing * wave(t, 5), blink: 0.15 };
+  },
+  // Licks at the ball in the spout.
+  drink: ({ t }) => ({ rear: 0.12, stand: 0.45, headPitch: -0.2 + 0.025 * wave(t, 4), chew: wave(t, 5), earLeft: 0.1, earRight: 0.1, blink: 0.3 }),
+  // Safe indoors, it keeps an eye on what is going on outside.
+  hide: ({ t, side }) => ({ stand: -0.1, headYaw: side * 0.4 * wave(t, 0.22), headPitch: 0.04, nose: wave(t, 7), earLeft: -0.15, earRight: -0.15 }),
+  // Lies down by the fire and gets drowsy, with a flicker of the ears.
+  warm: ({ t }) => ({ stand: -0.3, squash: 0.5, stretch: 0.3, headPitch: 0.04 + 0.03 * wave(t, 0.12), nose: 0.4 * wave(t, 3), earLeft: 0.12, earRight: 0.12, blink: 0.55 + 0.35 * wave(t, 0.15) }),
+  // Heard something: stock still, tall and wide-eyed.
+  freeze: () => ({ stand: 0.55, long: 0.25, headPitch: -0.14, earLeft: -0.35, earRight: -0.35 }),
+  // The rumble strut: a slow sway of the hips with a deep purr.
+  strut: ({ t, side }) => ({ stand: 0.4, wiggle: 0.1 * wave(t, 1.5), turn: side * 0.25 * wave(t, 0.3), headPitch: 0.12, squash: 0.25 * wave(t, 3), blink: 0.4 }),
+  // Drops flat with its hind legs kicked out behind: as content as a guinea pig gets.
+  flop: ({ side }) => ({ flop: side, stand: -0.6, squash: 0.5, stretch: 0.6, headPitch: 0.06, earLeft: 0.2, earRight: 0.2, blink: 0.75 }),
+  // Was that lettuce? Up go the head and the ears, and it whistles with its whole body.
+  perk: ({ t, side, size }) => ({ stand: 0.7, long: 0.35, rear: 0.14, headPitch: -0.2 + 0.05 * wave(t, 4.4), headYaw: side * 0.45 * size, chew: Math.abs(wave(t, 2.2)), squash: 0.35 * wave(t, 4.4), earLeft: -0.4, earRight: -0.4 }),
+  come: () => ({}),
+  // Sits up on its haunches to have a sniff around, never quite still.
+  rear: ({ t, side }) => ({
+    rear: 1.18 + 0.03 * wave(t, 0.6),
+    stand: 0.3,
+    headPitch: 0.05 * wave(t, 1.5),
+    headYaw: side * 0.4 * wave(t, 0.35),
+    nose: wave(t, 7),
+    earLeft: -0.25,
+    earRight: -0.25,
+    pawLift: 0.2 + 0.15 * wave(t, 1.2),
+    pawLiftRight: 0.2 - 0.15 * wave(t, 1.2),
+  }),
+  // A long reach and a yawn.
+  stretch({ t, length }) {
+    const reach = bump(t, 0.1, length - 0.1);
+    return {
+      stretch: reach,
+      long: 0.5 * reach,
+      stand: 0.9 * reach,
+      squash: 0.5 * reach,
+      headPitch: -0.32 * reach,
+      chew: bump(t, length * 0.25, length * 0.75),
+      earLeft: 0.2 * reach,
+      earRight: 0.2 * reach,
+      blink: 0.8 * reach,
+    };
+  },
+  // Scratches behind its ear with a hind foot, or as near as its legs allow.
+  scratch: ({ t }) => ({
+    scratch: 0.7 + 0.3 * wave(t, 7),
+    stand: 0.3,
+    headYaw: 0.4,
+    headRoll: -0.22 + 0.04 * wave(t, 7),
+    headPitch: 0.08,
+    wiggle: -0.04,
+    earLeft: 0.3 + 0.15 * wave(t, 7),
+    blink: 0.7,
+  }),
+  shake: ({ t }) => ({
+    wiggle: 0.13 * wave(t, 6),
+    stand: 0.55,
+    headRoll: 0.22 * wave(t, 6),
+    earLeft: 0.4 * wave(t, 6),
+    earRight: -0.4 * wave(t, 6),
+    blink: 0.9,
+  }),
+  look({ t, length, side, size }) {
+    const turned = smoothstep(0.4, 0.6, t / length);
+    return { headYaw: side * size * (0.6 - 1.15 * turned), headPitch: -0.16 * size, earLeft: -0.15, earRight: -0.15 };
+  },
+  sniff: ({ t, side }) => ({
+    headPitch: -0.1 + 0.04 * wave(t, 3),
+    headYaw: side * 0.15 * wave(t, 0.4),
+    nose: wave(t, 8),
+    breath: 0.15 * (1 + wave(t, 6)),
+    earLeft: -0.15,
+    earRight: -0.15,
+  }),
+  shuffle: ({ t, length, side }) => ({
+    wiggle: 0.07 * wave(t, 2.5),
+    turn: side * 0.07 * bump(t, 0, length),
+    headPitch: 0.06,
+  }),
+  // Nibbles at its own flank.
+  groom: ({ t, side }) => ({
+    headYaw: side * 0.65,
+    headPitch: 0.2 + 0.05 * wave(t, 4),
+    headRoll: -side * 0.15,
+    chew: 0.7 * wave(t, 5),
+    blink: 0.6,
+  }),
+  // Washes its face with both front paws in turn.
+  wash: ({ t }) => ({
+    headPitch: 0.26 + 0.05 * wave(t, 3),
+    pawLift: 0.6 * (1 + wave(t, 3)),
+    pawLiftRight: 0.6 * (1 - wave(t, 3)),
+    nose: 0.5 * wave(t, 6),
+    blink: 0.85,
+  }),
+  // Little happy jumps, twisting one way and then the other.
+  popcorn({ t, side }) {
+    const up = Math.abs(Math.sin((Math.PI * t) / HOP));
+    return {
+      hop: 0.45 * up,
+      turn: side * 0.75 * Math.sin((Math.PI * t) / HOP),
+      // Crouches on the floor and stretches tall in the air.
+      stand: 1.2 * up,
+      squash: 0.9 - 1.5 * up,
+      headPitch: -0.2 * up,
+      rear: 0.15 * up,
+      earLeft: -0.45 * up,
+      earRight: -0.45 * up,
+      pawLift: 0.6 * up,
+      pawLiftRight: 0.6 * up,
+    };
+  },
+  // Melts into a flat loaf.
+  relax: () => ({ stand: -0.35, squash: 0.5, stretch: 0.35, headPitch: 0.1, earLeft: 0.15, earRight: 0.15, blink: 0.6 }),
+  sleep: () => ({ stand: -0.45, squash: 0.55, stretch: 0.45, headPitch: 0.22, headRoll: 0.1, earLeft: 0.25, earRight: 0.25, blink: 1 }),
+  // Opens its eyes, stretches, then shakes itself. Starts from the sleeping pose.
+  wake({ t, size }) {
+    const asleep = size * (1 - smoothstep(0, 0.9, t));
+    const stretch = bump(t, 0.3, 1.6);
+    const shake = bump(t, 1.4, 2.3);
+    return {
+      headPitch: 0.22 * asleep - 0.16 * stretch,
+      headRoll: 0.1 * asleep + 0.14 * shake * wave(t, 6),
+      squash: 0.55 * asleep - 0.4 * stretch,
+      stand: -0.45 * asleep + 0.8 * stretch,
+      stretch: 0.45 * asleep + 0.6 * stretch,
+      earLeft: 0.25 * asleep - 0.25 * stretch,
+      earRight: 0.25 * asleep - 0.25 * stretch,
+      wiggle: 0.09 * shake * wave(t, 6),
+      blink: asleep,
+    };
+  },
+};
+
+function eating(t: number, food: Food): { frame: Frame; meal: Meal } {
+  const { inspect, chewing, bites } = MEALS[food];
+  const start = ARRIVE + inspect;
+  const reach = smoothstep(0, ARRIVE, t);
+  const bite = Math.min(1, Math.max(0, (t - start) / chewing)) * bites;
+  // The food goes one bite at a time.
+  const left = 1 - (Math.floor(bite) + smoothstep(0, 0.3, bite % 1)) / bites;
+  const munch = smoothstep(start, start + 0.3, t);
+  // It never chews quite evenly, and holds still for a moment to bite off more.
+  const chew = munch * wave(t + 0.045 * Math.sin(t * 5.3), 3.9) * (1 - 0.85 * bump(bite % 1, 0, 0.28));
+  const curious = bump(t, ARRIVE * 0.5, start);
+  return {
+    meal: { kind: food, reach, left },
+    frame: {
+      headPitch: 0.08 * reach + 0.025 * munch * wave(t, 2.2),
+      headRoll: food === 'strawberry' ? 0.25 * curious : 0,
+      // Perks up on its hind legs for a treat.
+      rear: food === 'strawberry' ? 0.3 * curious : 0,
+      nose: curious * wave(t, 7),
+      chew,
+      earLeft: -0.2 * reach * (1 - munch),
+      earRight: -0.2 * reach * (1 - munch),
+      blink: 0.3 * munch,
+    },
+  };
+}
+
+/**
+ * Keeps the guinea pig alive when nobody is doing anything: it breathes, glances
+ * about and now and then picks something to do. It also takes the food it is
+ * offered. Returns movements to be added on top of the reactions to touch.
+ */
+export function createBehavior(pen: Pen, random: () => number = Math.random) {
+  let action: Action | null = null;
+  let offered: Food | null = null;
+  // An interrupted action fades out instead of stopping dead.
+  let stopping = false;
+  let level = 1;
+  let wait = 3;
+  let quiet = 0;
+  let after: keyof typeof AFTER | null = null;
+  const readyAt = new Map<Behavior, number>();
+  let time = 0;
+  let breathing = 0;
+  const gaze = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0, next: 1 };
+  const flick = { next: 3, t: 1, ear: 'earLeft' as 'earLeft' | 'earRight' };
+  const place = { ...pen.home, heading: 0 };
+  /** A jump it is in the middle of. It always finishes it. */
+  let leap: Leap | null = null;
+  /** The jump it will take off for when its hind feet next push. */
+  let planned: Leap | null = null;
+  /** How far it is tipped nose up, for a jump and after landing. */
+  let tip = 0;
+  /** The lettuce it has heard being snapped: where that is held, and where to stand to eat it. */
+  let leaf: { at: Spot; stand: Spot; facing: number } | null = null;
+  // How much it is stepping, and where in the step it is.
+  let gait = 0;
+  let stride = 0;
+  // The same for a run, which goes in bounds instead of steps.
+  let running = 0;
+  /** From 0 to 1 over one bound. */
+  let bound = 0;
+  /** 0 while it only turns on the spot. */
+  let along = 1;
+  let bend = 0;
+
+  const between = (low: number, high: number) => low + random() * (high - low);
+
+  /** Which way to go to get round the track, clockwise or not. */
+  const around = (side: number) =>
+    Math.atan2(place.x, place.z) + side * (Math.PI / 2 + 1.2 * Math.max(-1, Math.min(1, Math.hypot(place.x, place.z) - pen.track)));
+
+  function start(name: Action['name'], size = between(0.65, 1), to?: Spot & Partial<Stand>) {
+    const choice = CHOICES.find((entry) => entry.name === name);
+    let length = choice ? between(...choice.length) : 2.4;
+    if (name === 'popcorn') length = HOP * Math.round(length / HOP);
+    if (name === 'graze' || name === 'hay') length = STALK * Math.round(length / STALK);
+    action = { name, t: 0, length, side: random() < 0.5 ? -1 : 1, size, path: [], hurry: false };
+    if (name === 'wander') {
+      const [way, far] = [between(0, Math.PI * 2), pen.roam * Math.sqrt(random())];
+      to = pen.freeSpot({ x: Math.sin(way) * far, z: Math.cos(way) * far });
+    }
+    if (name === 'run') to = pen.trackGap(place);
+    if (name === 'come' && leaf) to = { ...leaf.stand, heading: leaf.facing };
+    to ??= pen.stands[name as keyof Pen['stands']];
+    if (name === 'perk' && leaf) {
+      const way = angle(place.heading, Math.atan2(leaf.at.x - place.x, leaf.at.z - place.z));
+      [action.side, action.size] = [Math.sign(way) || 1, Math.min(1, Math.abs(way))];
+    }
+    if (to) {
+      action.face = to.heading;
+      const far = Math.hypot(to.x - place.x, to.z - place.z);
+      action.hurry = far > 2 && (name === 'run' || name === 'come' || name === 'hide' || (far > 3 && random() < 0.5));
+      action.path = pen.route(place, to, action.hurry);
+    }
+    stopping = false;
+    level = 1;
+  }
+
+  function end() {
+    const choice = CHOICES.find((entry) => entry.name === action?.name);
+    if (choice) readyAt.set(choice.name, time + choice.rest);
+    [action, stopping, level] = [null, false, 1];
+  }
+
+  function wake() {
+    if (action?.name === 'sleep') start('wake', smoothstep(0, 1.5, action.t));
+  }
+
+  /** Some things can only be done in the spaces that have what it takes. */
+  const possible = (name: Behavior) =>
+    name === 'graze' ? pen.grass : name === 'hay' || name === 'drink' || name === 'hide' || name === 'warm' ? pen.stands[name] !== undefined : true;
+
+  function pick(): Behavior {
+    const bonus = after ? AFTER[after] : {};
+    const options = CHOICES.map((choice) => {
+      const allowed = possible(choice.name) && time >= (readyAt.get(choice.name) ?? 0) && (choice.name !== 'sleep' || quiet > SLEEPY_AFTER);
+      return { name: choice.name, weight: allowed ? choice.weight + (bonus[choice.name] ?? 0) : 0 };
+    });
+    after = null;
+    let roll = random() * options.reduce((sum, option) => sum + option.weight, 0);
+    return options.find((option) => (roll -= option.weight) < 0)?.name ?? 'look';
+  }
+
+  /** On its way somewhere, or running laps: it can change its mind without a pause. */
+  const onTheMove = () => action !== null && !stopping && (action.path.length > 0 || action.name === 'run');
+
+  return {
+    /** Holds out some food. Ignored while a meal is already on its way. */
+    offer(food: Food) {
+      if (offered || leaf || action?.name === 'eat') return;
+      offered = food;
+      quiet = 0;
+      if (action?.name === 'sleep') wake();
+      else if (action && action.name !== 'wake') stopping = true;
+    },
+    /**
+     * Snaps a leaf of lettuce, some way off in the direction of the `viewer`. It hears
+     * that wherever it is and whatever it is doing, and comes running.
+     */
+    snap(viewer: number) {
+      if (offered || leaf || action?.name === 'eat') return;
+      quiet = 0;
+      // Somewhere that gives it a good run, as near to the viewer as there is room.
+      const stands = [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8, 2.4, -2.4, Math.PI].map((turn) =>
+        pen.freeSpot({ x: place.x + Math.sin(viewer + turn) * 5, z: place.z + Math.cos(viewer + turn) * 5 }),
+      );
+      const stand = stands.find((spot) => Math.hypot(spot.x - place.x, spot.z - place.z) > 3.6) ?? stands[0];
+      leaf = { stand, facing: viewer, at: { x: stand.x + Math.sin(viewer) * MOUTH, z: stand.z + Math.cos(viewer) * MOUTH } };
+      if (!action || onTheMove()) start('perk');
+      else if (action.name === 'sleep') wake();
+      else if (action.name !== 'wake') stopping = true;
+    },
+    /** Starts a behaviour at once; used by the debug panel. */
+    play(name: Behavior) {
+      leaf = null;
+      start(name);
+    },
+    /** Takes it to another space, where it starts afresh. */
+    move(to: Pen) {
+      pen = to;
+      Object.assign(place, pen.home);
+      [leaf, offered, leap, planned] = [null, null, null, null];
+      [gait, running, bend, tip, wait] = [0, 0, 0, 0, 1.5];
+      end();
+    },
+    get eating() {
+      return offered !== null || leaf !== null || action?.name === 'eat';
+    },
+    /**
+     * Call every frame. `touched` is true while the user has a hand on the animal;
+     * `viewer` is the direction of the camera, which it turns towards to eat.
+     */
+    update(dt: number, touched: boolean, viewer = 0) {
+      time += dt;
+      quiet = touched ? 0 : quiet + dt;
+      if (touched) {
+        after = 'petted';
+        wait = Math.max(wait, 1.5);
+        // Not even a cuddle keeps it from its lettuce.
+        if (action?.name === 'sleep') wake();
+        else if (action && action.name !== 'eat' && action.name !== 'wake' && !leaf) stopping = true;
+      }
+
+      if (stopping) level -= dt / 0.35;
+      if (level <= 0) end();
+      // The clock of a behaviour starts once it has got to where it wants to do it.
+      const arrived = action !== null && action.path.length === 0 && action.face === undefined;
+      if (action && arrived) {
+        action.t += dt;
+        // Laps end where there is room to stop.
+        if (action.t >= action.length && (action.name !== 'run' || pen.atGap(place))) {
+          if (action.name === 'sleep') start('wake', 1);
+          else if (action.name === 'perk') start('come');
+          else if (action.name === 'come') offered = 'lettuce';
+          else {
+            if (action.food) after = action.food === 'strawberry' ? 'treated' : 'ate';
+            wait = action.food ? 1 : between(1.5, 4);
+            if (action.food === 'lettuce') leaf = null;
+            end();
+          }
+          if (offered === 'lettuce') end();
+        }
+      }
+      if (!action && offered) {
+        const { inspect, chewing } = MEALS[offered];
+        action = { name: 'eat', t: 0, length: ARRIVE + inspect + chewing + SWALLOW, side: 1, size: 1, food: offered, path: [], hurry: false };
+        offered = null;
+      }
+      if (!action && leaf) start('perk');
+      if (!action && !touched) {
+        wait -= dt;
+        if (wait <= 0) {
+          const name = pick();
+          start(name, undefined, name === 'sleep' && random() < 0.6 ? pen.stands.hide : undefined);
+        }
+      }
+
+      let frame: Frame = {};
+      let meal: Meal | null = null;
+      let weight = 0;
+      let asleep = 0;
+      if (action?.food) {
+        const now = eating(action.t, action.food);
+        [frame, meal] = [now.frame, now.meal];
+        weight = smoothstep(0, 0.5, action.length - action.t);
+      } else if (action) {
+        const { name, t, length } = action;
+        frame = MOVES[name as Behavior](action);
+        // Sleep sinks in slowly and hands over to waking; jumps and waking start and end by themselves.
+        if (name === 'sleep') weight = asleep = smoothstep(0, 1.5, t);
+        else if (name === 'wake' || name === 'popcorn') weight = 1;
+        // A fright takes no time at all.
+        else weight = smoothstep(0, name === 'freeze' ? 0.16 : 0.5, t) * smoothstep(0, 0.5, length - t);
+        if (name === 'wake') asleep = action.size * (1 - smoothstep(0, 0.9, t));
+        if (name === 'graze' || name === 'hay') meal = { kind: name === 'hay' ? 'hay' : 'grass', reach: 1, left: arrived ? stalkLeft(t) * level : 0 };
+      }
+      weight *= level;
+      if (leaf) meal = { kind: 'lettuce', reach: 0, left: 1, ...(action?.food && meal), at: leaf.at };
+
+      // Where it wants to go, and how: walking, running or only turning on the spot.
+      const want = { walk: 0, run: 0, along: 1 };
+      const heading = place.heading;
+      let aim: number | null = null;
+      if (action && !stopping) {
+        const [next] = action.path;
+        if (next) {
+          const away = Math.hypot(next.x - place.x, next.z - place.z);
+          const rest = action.path.reduce((sum, spot, i, all) => (i ? sum + Math.hypot(spot.x - all[i - 1].x, spot.z - all[i - 1].z) : away), 0);
+          const last = action.path.length === 1;
+          aim = Math.atan2(next.x - place.x, next.z - place.z);
+          // Laps are joined at full speed.
+          const off = Math.abs(angle(heading, aim));
+          // It turns round before it sets off, and slows down for a sharp corner.
+          if (action.hurry && (rest > SLOW_DOWN || action.name === 'run') && (off < 1 || running > 0.3)) want.run = off < 1 ? 1 : 0.4;
+          else {
+            want.walk = last ? Math.min(1, 0.25 + 2 * away) : 1;
+            if (off > 0.6) want.along = 0.15;
+          }
+          if (away < (want.run ? 0.9 : last ? 0.1 : 0.4)) {
+            action.path.shift();
+            // Goes round the way it is already facing.
+            if (action.name === 'run') action.side = Math.sign(angle(Math.atan2(place.x, place.z), heading)) || 1;
+          }
+        } else if (action.face !== undefined) {
+          aim = action.face;
+          if (Math.abs(angle(heading, aim)) < 0.06) action.face = undefined;
+        } else if (action.name === 'run') {
+          aim = around(action.side);
+          want.run = Math.abs(angle(heading, aim)) < 0.8 ? 1 : 0.5;
+        } else if (action.food && action.food !== 'lettuce' && action.t < ARRIVE + MEALS[action.food].inspect) {
+          // Not quite head on, so that the food shows from the side.
+          aim = viewer - 0.65;
+        }
+      }
+      const ahead = !leap && running > 0.8 ? pen.logAhead(place) : null;
+      const lapping = action?.name === 'run' && action.path.length === 0;
+      const room = (ahead ? ahead.away : lapping ? pen.alongTrack(place, action!.side, pen.logs) : Infinity) - TAKEOFF;
+      if (ahead && room < 2 && want.run) aim = ahead.heading;
+      if (leap) [aim, want.run, want.walk] = [null, 1, 0];
+      if (aim !== null) {
+        const off = angle(heading, aim);
+        const speed = want.run ? Math.min(12 * Math.abs(off), RUN_TURN_SPEED) : Math.min(8 * Math.abs(off), TURN_SPEED);
+        place.heading += Math.sign(off) * Math.min(Math.abs(off), speed * dt);
+        if (!want.run && !want.walk) [want.walk, want.along] = [Math.min(1, Math.abs(off) * 3), 0];
+      }
+
+      const follow = 1 - Math.exp(-10 * dt);
+      const settle = (value: number, target: number) => (target === 0 && value < 0.001 ? 0 : value + (target - value) * follow);
+      gait = settle(gait, want.walk * WALK.reach);
+      running = settle(running, want.run);
+      along = settle(along, want.along);
+      // A paw on the floor moves back exactly as fast as the body moves on.
+      const speed = (WALK.speed * gait * along) / WALK.reach + RUN_SPEED * running;
+      place.x += Math.sin(place.heading) * speed * dt;
+      place.z += Math.cos(place.heading) * speed * dt;
+      stride += (dt * WALK.speed) / (STRIDE * WALK.reach);
+
+      // Bounding along, and jumping whatever is in the way.
+      const bounds = (dt * RUN_SPEED) / BOUND_LENGTH;
+      if (leap) {
+        leap.t += dt;
+        bound = AIRBORNE.from + (AIRBORNE.to - AIRBORNE.from) * Math.min(1, leap.t / leap.length) + leap.slip * Math.exp(-14 * leap.t);
+        if (leap.t >= leap.length) leap = null;
+      } else {
+        // It lengthens or shortens its bounds so that its hind feet push off just before the log.
+        const until = (AIRBORNE.from - bound + 2) % 1;
+        const left = room / BOUND_LENGTH;
+        const rate = room < 6 ? Math.min(1.4, Math.max(0.7, (until + Math.max(0, Math.round(left - until))) / Math.max(left, 0.01))) : 1;
+        const before = bound;
+        bound = (bound + bounds * rate) % 1;
+        const gathered = before < BOUNDING.hind.lands && bound >= BOUNDING.hind.lands;
+        if (ahead && room < BOUND_LENGTH / 2) planned = { t: 0, length: (TAKEOFF + LANDING) / RUN_SPEED, height: 0.75, twist: 0, slip: 0 };
+        else if (gathered && lapping && running > 0.95 && pen.alongTrack(place, action!.side, pen.obstacles) > 6 && random() < 0.35) {
+          // Jumps for no reason other than joy.
+          planned = { t: 0, length: 0.55, height: 0.5, twist: random() < 0.5 ? -0.55 : 0.55, slip: 0 };
+        } else if (running < 0.8) planned = null;
+        if (planned && (ahead ? room < speed * dt : before < AIRBORNE.from && bound >= AIRBORNE.from)) {
+          [leap, planned] = [planned, null];
+          leap.slip = ((bound - AIRBORNE.from + 1.5) % 1) - 0.5;
+        }
+      }
+      // Chest up while the hind feet push, level at the top, and rump up to land on its front feet.
+      const flown = leap ? leap.t / leap.length : 0;
+      if (leap) tip = 0.05 + 0.4 * Math.cos(Math.PI * flown);
+      else tip += ((planned ? 0.45 * smoothstep(BOUNDING.hind.lands, AIRBORNE.from, bound) : 0) - tip) * (1 - Math.exp(-(planned ? 25 : 9) * dt));
+      if (Math.abs(tip) < 0.001) tip = 0;
+      // The body curves into a turn.
+      if (dt > 0) bend += ((0.1 * (place.heading - heading)) / dt - bend) * (1 - Math.exp(-6 * dt));
+
+      const pose: Pose = { ...REST_POSE };
+      for (const key of Object.keys(pose) as (keyof Pose)[]) pose[key] = (frame[key] ?? 0) * weight;
+
+      // Always there underneath: breathing, a wandering gaze and the odd flick of an ear.
+      breathing += dt * Math.PI * 2 * (0.9 - 0.55 * asleep);
+      pose.breath += (0.5 - 0.5 * Math.cos(breathing)) * (0.4 + 0.6 * asleep);
+      gaze.next -= dt;
+      if (gaze.next <= 0) {
+        gaze.next = between(1.2, 4);
+        gaze.toYaw = between(-0.12, 0.12);
+        gaze.toPitch = between(-0.05, 0.04);
+      }
+      const ease = 1 - Math.exp(-3 * dt);
+      gaze.yaw += (gaze.toYaw - gaze.yaw) * ease;
+      gaze.pitch += (gaze.toPitch - gaze.pitch) * ease;
+      pose.headYaw += gaze.yaw * (1 - asleep);
+      pose.headPitch += gaze.pitch * (1 - asleep);
+      flick.next -= dt;
+      if (flick.next <= 0) {
+        flick.next = between(2.5, 8);
+        flick.t = 0;
+        flick.ear = random() < 0.5 ? 'earLeft' : 'earRight';
+      }
+      flick.t += dt;
+      pose[flick.ear] += 0.3 * bump(flick.t, 0, 0.22);
+      pose.gaitSin += gait * Math.sin(stride);
+      pose.gaitCos += gait * Math.cos(stride);
+      // The body rises and sinks over its feet, which stay on the floor.
+      pose.stand += gait * (1 + 0.12 * Math.abs(Math.cos(stride))) + running;
+      pose.long += gait + 0.5 * running;
+      const phase = bound * Math.PI * 2;
+      pose.boundSin += running * Math.sin(phase);
+      pose.boundCos += running * Math.cos(phase);
+      pose.bend += bend;
+      if (leap) {
+        pose.hop += 4 * leap.height * flown * (1 - flown);
+        pose.fly += smoothstep(0, 0.25, flown) * (1 - smoothstep(0.7, 1, flown));
+        pose.turn += leap.twist * Math.sin(Math.PI * 2 * flown);
+      }
+      pose.pitch += tip;
+      // The nose is busy on a walk. On a run the ears lie back and flop as it lands.
+      pose.headPitch += 0.06 * gait - 0.05 * running;
+      pose.nose += 0.7 * gait * wave(time, 6);
+      pose.earLeft += running * (0.2 + 0.2 * Math.sin(phase));
+      pose.earRight += running * (0.2 + 0.2 * Math.sin(phase));
+      pose.wiggle += 0.05 * gait * Math.sin(stride);
+
+      return { name: action?.name ?? '', pose, blink: (frame.blink ?? 0) * weight, meal, place: { ...place } };
+    },
+  };
+}

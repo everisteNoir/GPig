@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Cavia</title>
+  </head>
+  <body>
+    <main id="scene" aria-label="A 3D guinea pig. Stroke or tap it to pet it. Drag around it to look, scroll to zoom."></main>
+    <div id="status" role="status">Waking up the guinea pig…</div>
+    <nav class="toolbar">
+      <select id="space" class="panel toggle" aria-label="Space" disabled></select>
+      <button id="snap" class="panel toggle" type="button" aria-label="Snap a lettuce leaf: it comes running" disabled>Snap lettuce</button>
+      <button class="panel toggle" type="button" data-food="carrot" aria-label="Offer a carrot" disabled>Carrot</button>
+      <button class="panel toggle" type="button" data-food="strawberry" aria-label="Offer a strawberry treat" disabled>Treat</button>
+      <button id="body-toggle" class="panel toggle" type="button" data-panel="body-shape" aria-controls="body-shape" aria-expanded="false" disabled>
+        Body
+      </button>
+      <button id="appearance-toggle" class="panel toggle" type="button" data-panel="appearance" aria-controls="appearance" aria-expanded="false" disabled>
+        Appearance
+      </button>
+      <button id="settings-toggle" class="panel toggle" type="button" data-panel="settings" aria-controls="settings" aria-expanded="false" disabled>
+        Settings
+      </button>
+    </nav>
+    <aside id="body-shape" class="panel drawer" aria-label="Body shape" hidden>
+      <div id="sliders"></div>
+      <div class="buttons">
+        <button id="reset-body" type="button">Reset shape</button>
+      </div>
+      <output id="body-message" aria-live="polite"></output>
+    </aside>
+    <aside id="appearance" class="panel drawer" aria-label="Appearance" hidden>
+      <label>Hat <select id="hat"></select></label>
+      <label>Glasses <select id="glasses"></select></label>
+      <label>Extra <select id="extra"></select></label>
+      <label>Pattern <select id="pattern"></select></label>
+      <div id="colors"></div>
+      <label>
+        Fur length
+        <select id="fur-length">
+          <option value="short">Short</option>
+          <option value="medium">Medium</option>
+          <option value="long">Long</option>
+        </select>
+      </label>
+      <label>
+        Fur density
+        <select id="fur-density">
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+        </select>
+      </label>
+      <label class="upload">
+        Upload an image
+        <input id="upload" type="file" accept="image/png,image/jpeg,image/webp" />
+      </label>
+      <img id="preview" alt="Your uploaded coat image" hidden />
+      <div class="buttons">
+        <button id="randomize" type="button">Random coat</button>
+        <button id="reset" type="button">Reset</button>
+      </div>
+      <output id="message" aria-live="polite"></output>
+    </aside>
+    <aside id="settings" class="panel drawer" aria-label="Settings" hidden>
+      <label>Sound <input id="sound" type="checkbox" /></label>
+      <label>Picture quality <select id="quality"></select></label>
+      <label>Squishy touch <input id="squish" type="checkbox" /></label>
+      <output id="settings-message" aria-live="polite"></output>
+    </aside>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
