@@ -45,11 +45,10 @@ export function createPet(name: BreedName, model: Awaited<ReturnType<typeof load
       // Further than a step means it has been taken to another space.
       const speed = dt > 0 && moved < 1.5 ? moved / dt : 0;
       place = idle.place;
-      pig.place(place.x, place.z, place.heading);
-      const { up, along } = spring(dt, pose, speed);
+      pig.place(place.x, place.z, place.heading, place.y, idle.place.tilt);
+      spring(dt, pose);
       pig.setPose(pose);
-      pig.wobble(up, along);
-      pig.flutter(dt, speed, up);
+      pig.flutter(dt, speed, pig.jiggle(dt));
       pig.setBlink(Math.max(extra ? extra.blink : blink(now + index * 900), pleased, idle.blink));
       pig.feel(dt, touch?.at ?? null, lean);
       showFood(idle.meal, pig.mouth(mouth), place.heading);

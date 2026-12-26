@@ -1,8 +1,9 @@
 import { smoothstep } from '../character/math';
 import { BOUND_LENGTH, BOUNDING, REST_POSE, STRIDE, type Pose } from '../character/rig';
 import { FIGHT, fighting, zoomOf, type Show } from './fight';
-import { isMeme, MEMES, type Meme } from './memes';
-import { LANDING, TAKEOFF, type Pen, type Spot, type Stand } from './pen';
+import { FLIP, isMeme, MEME_NAMES, MEMES, type Meme } from './memes';
+import { isSong } from './songs';
+import { LANDING, TAKEOFF, type Pen, type Spot, type Stand, type Step } from './pen';
 
 export type Food = 'carrot' | 'strawberry' | 'lettuce';
 
@@ -18,8 +19,9 @@ export interface Meal {
 export const BEHAVIORS = [
   'wander', 'run', 'look', 'sniff', 'rear', 'stretch', 'scratch', 'shake', 'shuffle',
   'groom', 'wash', 'popcorn', 'relax', 'sleep', 'wake',
-  'graze', 'hay', 'drink', 'hide', 'warm', 'freeze', 'strut', 'flop', 'perk', 'come', 'greet', 'fight',
-  'uia', 'chipi', 'happy', 'huh', 'drama',
+  'graze', 'hay', 'drink', 'hide', 'warm', 'freeze', 'strut', 'flop', 'perk', 'come', 'greet', 'envy', 'fight',
+  'uia', 'chipi', 'happy', 'huh', 'sad', 'bop', 'flip', 'chill',
+  'birthday', 'jingle', 'twinkle', 'jacques', 'joy',
 ] as const;
 export type Behavior = (typeof BEHAVIORS)[number];
 
@@ -34,6 +36,8 @@ export interface Seen {
   /** The way round it runs its laps. */
   side: number;
   moving: boolean;
+  /** 1 while it is on its way up the ramps, -1 on its way down, or else 0. */
+  climbing: number;
 }
 interface Companion {
   readonly seen: Seen;
@@ -54,7 +58,7 @@ export interface Action {
   size: number;
   food?: Food;
   /** The places it still has to go through before it can begin, and whether it runs there. */
-  path: Spot[];
+  path: Step[];
   hurry: boolean;
   /** The way it has to be facing before it can begin. */
   face?: number;
@@ -76,6 +80,9 @@ interface Leap {
 
 /** `lunge` is how far it throws itself forward from where it stands. */
 export type Frame = Partial<Pose> & { blink?: number; lunge?: number };
+
+/** Seconds between one dance of its own accord and the next, whichever it is. */
+const MEME_REST = 150;
 
 // What to do when left alone. `rest` is how long before the same thing may come again.
 const CHOICES: { name: Behavior; weight: number; rest: number; length: [number, number] }[] = [
@@ -106,9 +113,11 @@ const CHOICES: { name: Behavior; weight: number; rest: number; length: [number, 
   { name: 'come', weight: 0, rest: 0, length: [0, 0] },
   // Only when there is somebody to say hello to.
   { name: 'greet', weight: 8, rest: 20, length: [2, 3] },
-  // Only when saying hello goes wrong.
+  // Only when somebody else is given something and it is not.
+  { name: 'envy', weight: 0, rest: 0, length: [1.2, 1.8] },
+  // Only when that or saying hello goes wrong.
   { name: 'fight', weight: 0, rest: 0, length: [FIGHT.length, FIGHT.length] },
-  ...Object.entries(MEMES).map(([name, { length }]) => ({ name: name as Meme, weight: name === 'huh' ? 0.6 : 0.25, rest: 60, length: [length, length] as [number, number] })),
+  ...Object.entries(MEMES).map(([name, { length }]) => ({ name: name as Meme, weight: isSong(name) ? 0 : 0.05, rest: MEME_REST, length: [length, length] as [number, number] })),
 ];
 
 /** Extra weight for the next choice after something the user did. */
@@ -145,6 +154,9 @@ const MEALS: Record<Food, { inspect: number; chewing: number; bites: number }> =
 const SWALLOW = 0.8;
 /** Two of them side by side, or nose to nose, are this far apart. */
 const CUDDLE = 1.72;
+/** How far behind another one it stays on the ramps, and how fast it runs there. */
+const QUEUE = 3.3;
+const SCRAMBLE = 0.5;
 const NOSE_TO_NOSE = 3.05;
 /** Its body from above, as three discs in a row: how far they are from its middle, and how close two of them can get. */
 const DISCS = [-0.7, 0, 0.7];
@@ -153,6 +165,11 @@ const TIGHT = 0.6;
 /** How often saying hello ends in a fight, and how many seconds they get along after one. */
 const CROSS = 0.4;
 const PEACE = 90;
+/** How often it picks a fight with one that was fed when it was not. */
+const GRUDGE = 0.7;
+const FED: string[] = ['perk', 'come', 'eat'];
+/** How often it goes up on the platforms when it goes for a wander. */
+const UPSTAIRS = 0.35;
 const LYING: string[] = ['sleep', 'relax', 'flop', 'warm'];
 
 const wave = (t: number, perSecond: number) => Math.sin(t * perSecond * Math.PI * 2);
@@ -167,6 +184,8 @@ const stalkLeft = (t: number) => ((t % STALK) < 0.5 ? 0 : 1 - smoothstep(0.7, ST
 /** The narrowest gap between two bodies: how wide it is, and which way it points from `b` to `a`. */
 export function gapBetween(a: Stand, b: Stand): { wide: number; x: number; z: number } {
   let nearest = { wide: Infinity, x: 0, z: 1 };
+  // One of them is a floor higher.
+  if (Math.abs((a.y ?? 0) - (b.y ?? 0)) > 0.8) return nearest;
   for (const i of DISCS) {
     for (const j of DISCS) {
       const x = a.x + Math.sin(a.heading) * i - b.x - Math.sin(b.heading) * j;
@@ -183,6 +202,8 @@ const MOVES: Record<Behavior, (action: Action) => Frame> = {
   fight: fighting,
   // Nose to nose, sniffing each other over.
   greet: ({ t, side }) => ({ stretch: 0.45, stand: 0.25, headPitch: 0.05 * wave(t, 1.3) - 0.03, headRoll: side * 0.14 * wave(t, 0.45), nose: wave(t, 8), breath: 0.15 * (1 + wave(t, 6)), earLeft: -0.2, earRight: -0.2 }),
+  // Glares at whoever is eating, grinds its teeth and stamps a foot.
+  envy: ({ t }) => ({ stand: 0.5, long: 0.15, headPitch: 0.03, headRoll: 0.05 * wave(t, 0.5), wiggle: 0.05 * wave(t, 1.6), chew: 0.6 * Math.max(0, wave(t, 8)), pawLift: Math.max(0, wave(t, 0.8)), earLeft: 0.3, earRight: 0.3, blink: 0.45 }),
   // Getting about is the same for every behaviour: see `update`.
   wander: ({ t }) => ({ nose: 0.6 * wave(t, 6) }),
   run: () => ({}),
@@ -381,7 +402,11 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
   let breathing = 0;
   const gaze = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0, next: 1 };
   const flick = { next: 3, t: 1, ear: 'earLeft' as 'earLeft' | 'earRight' };
-  const place = { ...startAt(pen), heading: 0 };
+  const place = { ...startAt(pen), y: 0, heading: 0 };
+  let climbing = 0;
+  /** How far it leans back on a ramp, in radians, and how high up it is by now. */
+  let tilt = 0;
+  let height = 0;
   /** A jump it is in the middle of. It always finishes it. */
   let leap: Leap | null = null;
   /** The jump it will take off for when its hind feet next push. */
@@ -390,6 +415,8 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
   let tip = 0;
   /** The lettuce it has heard being snapped: where that is held, and where to stand to eat it. */
   let leaf: { at: Spot; stand: Spot; facing: number } | null = null;
+  /** Where somebody else is about to be fed, and it is not. */
+  let grudge: Stand | null = null;
   /** The side it is to take in a fight that somebody is asking for. */
   let dared = 0;
   // How much it is stepping, and where in the step it is.
@@ -399,6 +426,8 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
   let running = 0;
   /** From 0 to 1 over one bound. */
   let bound = 0;
+  /** The whole turns it has made in this behaviour, in radians. */
+  const wound = { turn: 0, flip: 0 };
   /** 0 while it only turns on the spot. */
   let along = 1;
   let bend = 0;
@@ -411,15 +440,23 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
 
   /** Whether somebody else is there, or on the way there. */
   const taken = (spot: Spot, room = 2.4) =>
-    mates.some(({ seen }) => [seen.place, seen.goal].some((at) => at && Math.hypot(at.x - spot.x, at.z - spot.z) < room));
+    mates.some(({ seen }) => [seen.place, seen.goal].some((at) => at && Math.hypot(at.x - spot.x, at.z - spot.z) < room && Math.abs((at.y ?? 0) - (spot.y ?? 0)) < 0.8));
+  /** The places up there where there is room for it. Two can sit side by side at the top. */
+  const freeSeats = () => pen.seats.filter((seat) => !taken(seat, 1.2));
+  const seated = () => pen.seats.some((seat) => seat.y === place.y && Math.hypot(seat.x - place.x, seat.z - place.z) < 0.6);
+  /** Up there, but in the way of anybody who wants to come past. */
+  const astray = () => pen.levelOf(place) > 0 && !seated();
   /** The way there, round everything and everybody that is not moving. */
-  const wayTo = (to: Spot, hurry: boolean) => pen.route(place, to, hurry, mates.filter(({ seen }) => !seen.moving).map(({ seen }) => seen.place));
+  const wayTo = (to: Spot, hurry: boolean) => pen.route(place, to, hurry, mates.filter(({ seen }) => !seen.moving && !seen.place.y).map(({ seen }) => seen.place));
+  /** Where it is, but looking at somebody. */
+  const facing = ({ x, z }: Spot): Stand => ({ ...place, heading: Math.atan2(x - place.x, z - place.z) });
   const onTrack = ({ x, z }: Spot) => Math.abs(Math.hypot(x, z) - pen.track) < 1.8;
 
   /** Where to stand to touch noses with somebody who is staying put. */
   function toGreet(): Stand | null {
     for (const { seen } of mates) {
       const { x, z, heading } = seen.place;
+      if (seen.place.y) continue;
       const spot = { x: x + Math.sin(heading) * NOSE_TO_NOSE, z: z + Math.cos(heading) * NOSE_TO_NOSE };
       // There has to be room between them too, in case it comes to blows.
       const room = [spot, { x: (x + spot.x) / 2, z: (z + spot.z) / 2 }].every((at) => Math.hypot(pen.freeSpot(at).x - at.x, pen.freeSpot(at).z - at.z) < 0.05);
@@ -428,9 +465,14 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     return null;
   }
   /** Where to lie down against somebody who is already lying there. */
-  function toCuddle(): (Stand & { via: Spot }) | null {
+  function toCuddle(): (Stand & { via?: Spot }) | null {
     for (const { seen } of mates) {
       if (!seen.ready || !LYING.includes(seen.doing) || pen.inHouse(seen.place)) continue;
+      if (seen.place.y) {
+        const seat = freeSeats().find((one) => Math.hypot(one.x - seen.place.x, one.z - seen.place.z) < 2.2 && one.y === seen.place.y);
+        if (seat) return seat;
+        continue;
+      }
       const spot = pen.beside(seen.place, seen.place.heading, CUDDLE);
       const [dx, dz] = [spot.x - seen.place.x, spot.z - seen.place.z];
       if (Math.abs(dx * Math.sin(spot.heading) + dz * Math.cos(spot.heading)) > 0.1 || Math.abs(Math.hypot(dx, dz) - CUDDLE) > 0.1) continue;
@@ -450,12 +492,17 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     if (name === 'graze' || name === 'hay') length = STALK * Math.round(length / STALK);
     action = { name, t: 0, length, side: random() < 0.5 ? -1 : 1, size, path: [], hurry: false, patience: 0 };
     if (name === 'wander') {
-      // Not to where somebody else is, nor in the way of one that is running.
+      // Not to where somebody else is, nor in the way of one that is running or coming down the ramp.
+      const landing = pen.ramps[0]?.below;
       const lapping = mates.some(({ seen }) => seen.doing === 'run');
-      for (let tries = 0; tries < 6; tries++) {
+      const seats = freeSeats().filter((seat) => Math.hypot(seat.x - place.x, seat.z - place.z) > 1);
+      // Whoever has stopped on a ramp goes on the way that the others are going.
+      const flow = astray() ? (mates.find(({ seen }) => seen.climbing)?.seen.climbing ?? 0) : 0;
+      if (seats.length && flow >= 0 && (flow || random() < UPSTAIRS)) to = seats[Math.floor(random() * seats.length)];
+      else for (let tries = 0; tries < 6; tries++) {
         const [way, far] = [between(0, Math.PI * 2), pen.roam * Math.sqrt(random())];
         to = pen.freeSpot({ x: Math.sin(way) * far, z: Math.cos(way) * far });
-        if (!taken(to, 2.8) && !(lapping && onTrack(to))) break;
+        if (!taken(to, 2.8) && !(lapping && onTrack(to)) && !(landing && Math.hypot(to.x - landing.x, to.z - landing.z) < 3)) break;
       }
     }
     if (name === 'greet' || name === 'fight') to ??= toGreet() ?? undefined;
@@ -475,7 +522,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     if (to) {
       action.face = to.heading;
       const far = Math.hypot(to.x - place.x, to.z - place.z);
-      action.hurry = far > 2 && (name === 'run' || name === 'come' || name === 'hide' || (far > 3 && random() < 0.5));
+      action.hurry = far > 2 && (name === 'run' || name === 'come' || name === 'hide' || name === 'envy' || (far > 3 && random() < 0.5));
       action.path = to.via ? [...wayTo(to.via, false), { x: to.x, z: to.z }] : wayTo(to, action.hurry);
     }
     [stopping, level, trek] = [false, 1, { left: Infinity, since: 0, tries: 0 }];
@@ -484,6 +531,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
   function end() {
     const choice = CHOICES.find((entry) => entry.name === action?.name);
     if (choice) readyAt.set(choice.name, time + choice.rest);
+    if (choice && isMeme(choice.name)) for (const name of MEME_NAMES) readyAt.set(name, time + MEME_REST);
     [action, stopping, level] = [null, false, 1];
   }
 
@@ -493,16 +541,17 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
 
   /** Some things can only be done in the spaces that have what it takes. */
   const possible = (name: Behavior) => {
-    if (name === 'graze') return pen.grass;
+    if (name === 'graze') return pen.grass && !place.y;
     if (name === 'greet') return toGreet() !== null;
     // Nobody runs into somebody who is having a rest on the track.
-    if (name === 'run') return !mates.some(({ seen }) => seen.doing !== 'run' && !seen.moving && onTrack(seen.place));
+    if (name === 'run') return pen.levelOf(place) % 1 === 0 && !mates.some(({ seen }) => seen.doing !== 'run' && !seen.moving && onTrack(seen.place));
     if (name !== 'hay' && name !== 'drink' && name !== 'hide' && name !== 'warm') return true;
     const stand = pen.stands[name];
     return stand !== undefined && !taken(stand);
   };
 
   function pick(): Behavior {
+    if (astray()) return 'wander';
     const bonus = { ...(after ? AFTER[after] : {}) };
     // It likes company when it lies down.
     if (toCuddle()) bonus.relax = (bonus.relax ?? 0) + 4;
@@ -525,7 +574,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       mates = others;
     },
     get seen(): Seen {
-      return { place: { ...place }, goal: action?.path.at(-1) ?? null, doing: action?.name ?? '', ready: isReady(), side: action?.side ?? 1, moving: gait * along > 0.05 || running > 0.05 || leap !== null };
+      return { place: { ...place }, goal: action?.path.at(-1) ?? null, doing: action?.name ?? '', ready: isReady(), side: action?.side ?? 1, moving: gait * along > 0.05 || running > 0.05 || leap !== null, climbing };
     },
     answer() {
       if (action || offered || leaf) return;
@@ -536,18 +585,31 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       dared = side;
       if (action) stopping = true;
     },
-    /** Does something at a place of its choosing. In `company`, it waits there for the others who are coming to do the same. */
-    perform(name: Meme, to: Stand, company: boolean) {
+    /**
+     * Does something at a place of its choosing. In `company`, it waits there for the others who
+     * are coming to do the same, and then begins `lag` seconds later, on its own `side`.
+     */
+    perform(name: Meme, to: Stand, company: boolean, side = 1, lag = 0) {
       if (offered || leaf || action?.name === 'eat') return;
       start(name, undefined, to);
+      [action!.side, action!.t] = [side, -lag];
       action!.hurry = Math.hypot(to.x - place.x, to.z - place.z) > 2;
       action!.path = Math.hypot(to.x - place.x, to.z - place.z) < 0.15 ? [] : wayTo(to, action!.hurry);
-      action!.patience = company ? 6 : 0;
+      action!.patience = company ? 14 : 0;
     },
     /** Holds out some food. Ignored while a meal is already on its way. */
     offer(food: Food) {
       if (offered || leaf || action?.name === 'eat') return;
       offered = food;
+      grudge = null;
+      quiet = 0;
+      if (action?.name === 'sleep') wake();
+      else if (action && action.name !== 'wake') stopping = true;
+    },
+    /** Sees that somebody else is given something, `there`, and that it is not. It wants to have a word about that. */
+    envy(there: Stand) {
+      if (offered || leaf || place.y || there.y || action?.name === 'eat' || action?.name === 'fight') return;
+      grudge = there;
       quiet = 0;
       if (action?.name === 'sleep') wake();
       else if (action && action.name !== 'wake') stopping = true;
@@ -558,6 +620,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
      */
     snap(viewer: number, there?: Stand): Stand | undefined {
       if (offered || leaf || action?.name === 'eat') return undefined;
+      grudge = null;
       quiet = 0;
       // Somewhere that gives it a good run, as near to the viewer as there is room.
       const stands = [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8, 2.4, -2.4, Math.PI].map((turn) =>
@@ -578,9 +641,9 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     /** Takes it to another space, where it starts afresh. */
     move(to: Pen) {
       pen = to;
-      Object.assign(place, startAt(pen));
-      [leaf, offered, leap, planned] = [null, null, null, null];
-      [gait, running, bend, tip, wait] = [0, 0, 0, 0, 1.5];
+      Object.assign(place, { y: 0 }, startAt(pen));
+      [leaf, offered, grudge, leap, planned] = [null, null, null, null, null];
+      [gait, running, bend, tip, tilt, height, climbing, wait] = [0, 0, 0, 0, 0, 0, 0, 1.5];
       end();
     },
     get eating() {
@@ -602,20 +665,25 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         else if (action && action.name !== 'eat' && action.name !== 'wake' && !leaf) stopping = true;
       }
 
-      if (stopping) level -= dt / 0.35;
+      // Whoever is in the middle of a flip has to land first.
+      const upsideDown = action?.name === 'flip' && action.t > FLIP.up && action.t < FLIP.down;
+      if (stopping && !upsideDown) level -= dt / 0.35;
       if (level <= 0) end();
       if (!action && dared && !touched) {
-        start('fight', undefined, { ...place });
+        const foe = mates.find(({ seen }) => seen.doing === 'fight');
+        start('fight', undefined, foe ? facing(foe.seen.place) : { ...place });
         action!.side = dared;
       }
       dared = 0;
       // The clock of a behaviour starts once it has got to where it wants to do it.
       const arrived = action !== null && action.path.length === 0 && action.face === undefined;
-      const foe = mates.find(({ seen }) => gapBetween(place, seen.place).wide < 2);
+      const foe = mates.find(({ seen }) => gapBetween(place, seen.place).wide < 2.5);
       if (action?.name === 'fight' && arrived && action.patience > 0) {
         // It stares until the other one stares back. If that will not have it, it only says hello.
         foe?.dare(-action.side);
-        action.patience = foe?.seen.doing === 'fight' ? 0 : action.patience - dt;
+        if (foe?.seen.doing !== 'fight') action.patience -= dt;
+        // It may have to turn round first.
+        else if (foe.seen.ready) action.patience = 0;
         if (action.patience < 0) start('greet', undefined, { ...place });
       } else if (action && arrived && action.patience > 0) {
         // It has got there first, and waits for the others to come and join in.
@@ -633,10 +701,12 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
           action.side = leader?.seen.side ?? (Math.sign(angle(Math.atan2(place.x, place.z), place.heading)) || 1);
         }
         action.t += dt;
+        if (action.name === 'envy' && mates.some(({ seen }) => FED.includes(seen.doing))) action.length = Math.max(action.length, action.t + 0.9);
         // Laps end where there is room to stop.
         if (action.t >= action.length && (action.name !== 'run' || pen.atGap(place))) {
           if (action.name === 'sleep') start('wake', 1);
           else if (action.name === 'perk') start('come');
+          else if (action.name === 'envy' && random() < GRUDGE && foe) start('fight', undefined, facing(foe.seen.place));
           // And they are friends again.
           else if (action.name === 'fight') start('greet', undefined, { ...place });
           else if (action.name === 'come') offered = 'lettuce';
@@ -655,12 +725,19 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         offered = null;
       }
       if (!action && leaf) start('perk');
+      if (!action && grudge) {
+        // Beside it, staring at it from as near as will do for a fight.
+        const spot = pen.beside(grudge, grudge.heading, NOSE_TO_NOSE);
+        if (mates.some(({ seen }) => FED.includes(seen.doing))) start('envy', undefined, { ...spot, heading: Math.atan2(grudge.x - spot.x, grudge.z - spot.z) });
+        grudge = null;
+      }
       if (!action && !touched) {
         wait -= dt;
         if (wait <= 0) {
           const name = pick();
           const { hide } = pen.stands;
-          start(name, undefined, name === 'sleep' && hide && !taken(hide) && random() < 0.6 ? hide : undefined);
+          const beds = name === 'sleep' ? [...(hide && !taken(hide) ? [hide] : []), ...freeSeats().filter(({ y }) => y === pen.decks.at(-1)?.y).slice(0, 1)] : [];
+          start(name, undefined, beds.length && random() < 0.65 ? beds[Math.floor(random() * beds.length)] : undefined);
         }
       }
 
@@ -674,10 +751,10 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         weight = smoothstep(0, 0.5, action.length - action.t);
       } else if (action) {
         const { name, t, length } = action;
-        frame = MOVES[name as Behavior](action);
+        frame = MOVES[name as Behavior]({ ...action, t: Math.max(0, t) });
         // Sleep sinks in slowly and hands over to waking; jumps and waking start and end by themselves.
         if (name === 'sleep') weight = asleep = smoothstep(0, 1.5, t);
-        else if (name === 'wake' || name === 'popcorn' || name === 'uia') weight = 1;
+        else if (name === 'wake' || name === 'popcorn' || name === 'uia' || name === 'flip') weight = 1;
         // A fright takes no time at all.
         else weight = smoothstep(0, name === 'freeze' ? 0.16 : 0.5, t) * smoothstep(0, 0.5, length - t);
         if (name === 'wake') asleep = action.size * (1 - smoothstep(0, 0.9, t));
@@ -685,6 +762,23 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       }
       weight *= level;
       if (leaf) meal = { kind: 'lettuce', reach: 0, left: 1, ...(action?.food && meal), at: leaf.at };
+
+      // The ramps are too narrow to pass each other. It only sets off when nobody is coming the
+      // other way, and stays behind whoever is going the same way.
+      const storey = pen.levelOf(place);
+      const path = action && !stopping ? action.path : [];
+      const ramp = path.findIndex((step) => step.ramp !== undefined);
+      const way = ramp < 0 ? 0 : Math.sign((path[ramp].y ?? 0) - place.y);
+      const lining = way !== 0 && (storey > 0 || Math.hypot((path[ramp - 1] ?? place).x - place.x, (path[ramp - 1] ?? place).z - place.z) < 4.6);
+      const held = lining && mates.some(({ seen }) => {
+        const [dx, dz] = [seen.place.x - place.x, seen.place.z - place.z];
+        if (!seen.climbing || (seen.climbing !== way && climbing === way)) return false;
+        // Once it is on its way itself, only one in front of it is in the way.
+        const ahead = climbing !== way || dx * (path[0].x - place.x) + dz * (path[0].z - place.z) > 0;
+        return seen.climbing !== way || (Math.hypot(dx, dz) < QUEUE && ahead);
+      });
+      if (lining && !held) climbing = way;
+      else if (storey === 0 || (seated() && !lining)) climbing = 0;
 
       // Where it wants to go, and how: walking, running or only turning on the spot.
       const want = { walk: 0, run: 0, along: 1 };
@@ -704,12 +798,18 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
           // Laps are joined at full speed.
           const off = Math.abs(angle(heading, aim));
           // It turns round before it sets off, and slows down for a sharp corner.
-          if (action.hurry && (rest > SLOW_DOWN || action.name === 'run') && (off < 1 || running > 0.3)) want.run = off < 1 ? 1 : 0.4;
+          if (action.hurry && (rest > SLOW_DOWN || action.name === 'run') && (off < 1 || running > 0.3)) want.run = climbing ? (off < 0.6 ? SCRAMBLE : 0.2) : off < 1 ? 1 : 0.4;
           else {
             want.walk = last ? Math.min(1, 0.25 + 2 * away) : 1;
             if (off > 0.6) want.along = 0.15;
           }
-          if (away < (want.run ? 0.9 : last ? 0.1 : 0.4)) {
+          // Nor does it step out right in front of somebody who comes running past.
+          const passing = action.name !== 'come' && action.name !== 'run' && gait + running < 0.05 && mates.some(({ seen }) => seen.moving && seen.doing === 'run' && Math.hypot(seen.place.x - place.x, seen.place.z - place.z) < 3.5);
+          if (held || passing) [want.walk, want.run, aim] = [0, 0, null];
+          // At a ramp it does not go back to where it should have lined up.
+          const [after] = action.path.slice(1);
+          const past = climbing && after?.ramp !== undefined && away < 0.9 && (place.x - next.x) * (after.x - next.x) + (place.z - next.z) * (after.z - next.z) > 0;
+          if (past || away < (last && !want.run ? 0.1 : climbing ? 0.3 : want.run ? 0.9 : 0.4)) {
             action.path.shift();
           }
         } else if (action.face !== undefined) {
@@ -730,8 +830,9 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       if (leap) [aim, want.run, want.walk] = [null, 1, 0];
       // Makes way for the others: round a slow one, keeping to its right, and not onto the heels of a runner.
       let dodging = false;
-      if (aim !== null && (want.run || want.walk) && want.along === 1) {
+      if (aim !== null && (want.run || want.walk) && want.along === 1 && storey === 0) {
         for (const { seen } of mates) {
+          if ((seen.place.y ?? 0) > 0.5) continue;
           const [dx, dz] = [seen.place.x - place.x, seen.place.z - place.z];
           const [ahead, beside] = [dx * Math.sin(aim) + dz * Math.cos(aim), dx * Math.cos(aim) - dz * Math.sin(aim)];
           const goal = action?.path.length === 1 ? Math.hypot(action.path[0].x - place.x, action.path[0].z - place.z) : Infinity;
@@ -768,22 +869,36 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       for (const { seen } of mates) {
         const { wide, x, z } = gapBetween(place, seen.place);
         if (wide >= BODY || (!going && seen.moving)) continue;
-        const push = Math.min(BODY - wide, (going ? 1 + 1.3 * speed : 0.6) * dt) * (seen.moving === going ? 0.5 : 1);
+        const push = Math.min(BODY - wide, (going ? 1 + 1.7 * speed : 0.6) * dt) * (seen.moving === going ? 0.5 : 1);
         place.x += x * push;
         place.z += z * push;
         dodging = true;
       }
       const goal = action?.path.at(-1);
       const indoors = pen.inHouse(place) || (goal && pen.inHouse(goal) && Math.hypot(goal.x - place.x, goal.z - place.z) < 4);
-      if (!indoors) {
+      if (storey > 0 || path[0]?.ramp !== undefined) {
+        const safe = pen.footing(place, path[0]?.ramp);
+        // Down on the ground it lines up with the ramp, unless somebody is in the way.
+        const ease = storey > 0 ? 1 - Math.exp(-14 * dt) : dodging ? 0 : 1 - Math.exp(-4 * dt);
+        place.x += (safe.x - place.x) * ease;
+        place.z += (safe.z - place.z) * ease;
+      } else if (!indoors) {
         const free = pen.freeSpot(place, pen.walls);
         // It may brush past things in a bend, but never goes further into them than `TIGHT`.
         const ease = Math.max(dodging && !leap ? 1 - Math.exp(-16 * dt) : 0, 1 - TIGHT / Math.max(TIGHT, Math.hypot(free.x - place.x, free.z - place.z)));
         place.x += (free.x - place.x) * ease;
         place.z += (free.z - place.z) * ease;
       }
-      // Gives up, or looks for another way to its food, when it does not get on.
-      if (left === null || left < trek.left - 0.3) [trek.left, trek.since] = [left ?? Infinity, 0];
+      place.y = pen.floorAt(place);
+      // The slope under it, from its hind feet to its front feet.
+      const [behind, before] = [-0.8, 0.8].map((off) => pen.floorAt({ x: place.x + Math.sin(place.heading) * off, z: place.z + Math.cos(place.heading) * off, y: place.y }));
+      tilt += (Math.atan2(before - behind, 1.6) - tilt) * follow;
+      if (Math.abs(tilt) < 0.001) tilt = 0;
+      height = Math.max(place.y, (behind + before) / 2) + (height - Math.max(place.y, (behind + before) / 2)) * Math.exp(-20 * dt);
+      if (height < 0.001) height = 0;
+
+      // Gives up when it does not get on, but looks for another way to its food, or waits its turn.
+      if (left === null || left < trek.left - 0.3 || (held && action && (action.name === 'come' || isMeme(action.name)))) [trek.left, trek.since] = [left ?? Infinity, 0];
       else trek.since += dt;
       if (action && goal && trek.since > 0.8 && !isMeme(action.name) && taken(goal) && Math.hypot(goal.x - place.x, goal.z - place.z) < 1.7) {
         // As near as the others will let it.
@@ -805,15 +920,15 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         const until = (AIRBORNE.from - bound + 2) % 1;
         const left = room / BOUND_LENGTH;
         const rate = room < 6 ? Math.min(1.4, Math.max(0.7, (until + Math.max(0, Math.round(left - until))) / Math.max(left, 0.01))) : 1;
-        const before = bound;
+        const last = bound;
         bound = (bound + bounds * rate) % 1;
-        const gathered = before < BOUNDING.hind.lands && bound >= BOUNDING.hind.lands;
+        const gathered = last < BOUNDING.hind.lands && bound >= BOUNDING.hind.lands;
         if (ahead && room < BOUND_LENGTH / 2) planned = { t: 0, length: (TAKEOFF + LANDING) / RUN_SPEED, height: 0.75, twist: 0, slip: 0 };
         else if (gathered && lapping && running > 0.95 && pen.alongTrack(place, action!.side, pen.obstacles) > 6 && random() < 0.35) {
           // Jumps for no reason other than joy.
           planned = { t: 0, length: 0.55, height: 0.5, twist: random() < 0.5 ? -0.55 : 0.55, slip: 0 };
         } else if (running < 0.8) planned = null;
-        if (planned && (ahead ? room < speed * dt : before < AIRBORNE.from && bound >= AIRBORNE.from)) {
+        if (planned && (ahead ? room < speed * dt : last < AIRBORNE.from && bound >= AIRBORNE.from)) {
           [leap, planned] = [planned, null];
           leap.slip = ((bound - AIRBORNE.from + 1.5) % 1) - 0.5;
         }
@@ -828,6 +943,11 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
 
       const pose: Pose = { ...REST_POSE };
       for (const key of Object.keys(pose) as (keyof Pose)[]) pose[key] = (frame[key] ?? 0) * weight;
+      // Whole turns are behind it: it does not unwind them when it stops.
+      for (const key of ['turn', 'flip'] as const) {
+        if (level === 1) wound[key] = Math.PI * 2 * Math.round((frame[key] ?? 0) / (Math.PI * 2));
+        pose[key] -= wound[key] * weight;
+      }
 
       // Always there underneath: breathing, a wandering gaze and the odd flick of an ear.
       breathing += dt * Math.PI * 2 * (0.9 - 0.55 * asleep);
@@ -879,7 +999,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       const lunge = (frame.lunge ?? 0) * weight;
       return {
         name, pose, blink: (frame.blink ?? 0) * weight, meal, show,
-        place: { x: place.x + Math.sin(place.heading) * lunge, z: place.z + Math.cos(place.heading) * lunge, heading: place.heading },
+        place: { x: place.x + Math.sin(place.heading) * lunge, y: height, z: place.z + Math.cos(place.heading) * lunge, heading: place.heading, tilt },
         shown: show ? action!.t : 0,
         punch: show ? zoomOf(show, action!.t) : 0,
       };

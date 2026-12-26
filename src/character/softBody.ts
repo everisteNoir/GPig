@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { LANDMARKS } from './guineaPigConfig';
+import type { BodyShape } from './bodyShape';
+import { LANDMARKS, type Point } from './guineaPigConfig';
 import { near, smoothstep } from './math';
 import { BONE_NAMES } from './rig';
 
@@ -19,6 +20,7 @@ const STIFFNESS = 240;
 const DAMPING = 2 * 0.55 * Math.sqrt(STIFFNESS);
 /** Shortest press in seconds, so that a quick tap still dents. */
 const MIN_PRESS = 0.15;
+const pullBack = new THREE.Matrix4();
 
 /** How much each point gives under a hand: the torso does, the face and feet stay firm. */
 export function softnessOf(base: ArrayLike<number>): Float32Array {
@@ -49,9 +51,43 @@ export function sagOf(positions: ArrayLike<number>, bones: ArrayLike<number>, we
     trunk = Math.max(0, trunk);
     // From an ellipse to a rounded box.
     const low = Math.min(1, Math.max(0, -y / 0.76));
-    const spread = Math.min(0.65, (1 - low * low) ** -0.3 - 1) * trunk * (1 - smoothstep(0.7, 0.95, z));
+    // At the back it stays round: spread both ways, it would get corners.
+    const corner = smoothstep(0.15, 0.6, Math.abs(x)) * (1 - smoothstep(-1.35, -0.8, z));
+    const spread = Math.min(0.65, (1 - low * low) ** -0.3 - 1) * trunk * (1 - smoothstep(0.7, 0.95, z)) * (1 - 0.9 * corner);
     result[v * 2] = x * spread;
     result[v * 2 + 1] = (z > 0 ? Math.max(0, z - 0.1) * 0.5 : Math.min(0, z + 0.9) * 0.7) * spread;
+  }
+  return result;
+}
+
+/**
+ * The fat: lumps that hang on springs from the bone that carries them, and so lag behind whatever
+ * it does. `at` is their middle seen from that bone and `z` where that is along the body,
+ * `rate` how many times a second they bounce, `damping` how soon that dies down and `most`
+ * how far they can go.
+ */
+export const LUMPS: { name: string; bone: 'hips' | 'head'; at: Point; z: number; rate: number; damping: number; most: number }[] = [
+  { name: 'belly', bone: 'hips', at: [0, -0.35, 0.35], z: -0.25, rate: 3.5, damping: 0.15, most: 0.17 },
+  { name: 'rump', bone: 'hips', at: [0, 0.05, -0.45], z: -1.05, rate: 4.1, damping: 0.15, most: 0.13 },
+  { name: 'jowls', bone: 'head', at: [0, -0.4, 0.25], z: 0.67, rate: 4.6, damping: 0.2, most: 0.075 },
+];
+/** A frame in which it gets further than this is no movement: it has been put somewhere else. */
+const TELEPORT = 1.5;
+/** How fast a hand that lands on it sets the fat going. */
+const POKE = 1.3;
+
+/** How much each point belongs to each lump. The legs, the face and the ears stay firm. */
+export function lumpsOf(base: ArrayLike<number>, bones: ArrayLike<number>, weights: ArrayLike<number>): Float32Array {
+  const soft = softnessOf(base);
+  const result = new Float32Array(soft.length * LUMPS.length);
+  for (let v = 0; v < soft.length; v++) {
+    const [x, y, z] = [base[v * 3], base[v * 3 + 1], base[v * 3 + 2]];
+    let flesh = 1;
+    for (let i = v * 4; i < v * 4 + 4; i++) if (/Paw|Lower/.test(BONE_NAMES[bones[i]])) flesh -= weights[i];
+    let throat = smoothstep(0.25, 0.5, z) * (1 - smoothstep(0.95, 1.15, z)) * (1 - smoothstep(-0.3, 0.14, y)) * smoothstep(-0.9, -0.7, y);
+    for (const paw of LANDMARKS.frontPaws) throat *= 1 - near(x, y, z, paw, 0.18, 0.34);
+    for (const eye of LANDMARKS.eyes) throat *= 1 - near(x, y, z, eye, 0.12, 0.3);
+    result.set([soft[v] * (1 - smoothstep(-0.45, 0.4, y)) * smoothstep(-1.2, -0.7, z), soft[v] * (1 - smoothstep(-0.95, -0.4, z)) * 0.9, throat].map((amount) => Math.max(0, flesh * amount)), v * LUMPS.length);
   }
   return result;
 }
@@ -60,7 +96,8 @@ const VERTEX = /* glsl */ `
 attribute float softness;
 attribute vec2 sag;
 uniform float uSettled;
-uniform vec3 uWobble;
+attribute vec3 lumps;
+uniform vec3 uLumps[${LUMPS.length}]; // how far each is from its place
 uniform vec4 uDents[${DENTS}]; // xyz: centre, w: depth
 varying float vHollow;
 
@@ -89,7 +126,10 @@ vec4 dentAt(vec3 p) {
 
 export function createSoftBody() {
   const dents = Array.from({ length: DENTS }, () => ({ at: new THREE.Vector3(), depth: 0, speed: 0 }));
-  const uniforms = { uDents: { value: dents.map(() => new THREE.Vector4()) }, uSettled: { value: 1 }, uWobble: { value: new THREE.Vector3() } };
+  const uniforms = { uDents: { value: dents.map(() => new THREE.Vector4()) }, uSettled: { value: 1 }, uLumps: { value: LUMPS.map(() => new THREE.Vector3()) } };
+  const fat = LUMPS.map(() => ({ amount: 1, at: new THREE.Vector3(), was: new THREE.Vector3(), speed: new THREE.Vector3() }));
+  const [middle, moving, pull] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  let hanging = false;
   let current = dents[0];
   let pressing = false;
   let minimumLeft = 0;
@@ -100,9 +140,40 @@ export function createSoftBody() {
     settle(amount: number) {
       uniforms.uSettled.value = amount;
     },
-    /** How far the soft underside has swung up and along. */
-    wobble(up: number, along: number) {
-      uniforms.uWobble.value.set(0, up, along);
+    /** The rounder the animal, the more there is to jiggle, and the slower. */
+    fatten({ fullness, belly, width, cheeks, neck }: BodyShape) {
+      [fullness * 0.6 + belly * 0.4, fullness * 0.6 + width * 0.3, fullness * 0.2 + cheeks * 0.3 + neck * 0.4].forEach((extra, i) => (fat[i].amount = Math.max(0.3, 1 + extra)));
+    },
+    /** Call every frame once the bones are where they should be. Returns how far the belly has swung up. */
+    jiggle(dt: number, bones: Record<'hips' | 'head', THREE.Bone>): number {
+      const steps = Math.ceil(dt * 240);
+      const step = dt / steps;
+      LUMPS.forEach(({ bone, at, rate, damping, most }, i) => {
+        const lump = fat[i];
+        bones[bone].updateWorldMatrix(true, false);
+        middle.set(...at).applyMatrix4(bones[bone].matrixWorld);
+        if (!hanging || middle.distanceTo(lump.was) > TELEPORT) {
+          lump.at.copy(middle);
+          lump.was.copy(middle);
+          lump.speed.set(0, 0, 0);
+        }
+        // Heavy fat swings slower.
+        const stiff = (rate * Math.PI * 2) ** 2 / lump.amount;
+        const drag = 2 * damping * Math.sqrt(stiff);
+        if (dt > 0) moving.copy(middle).sub(lump.was).divideScalar(dt);
+        for (let n = 0; n < steps; n++) {
+          pull.copy(lump.was).addScaledVector(moving, n * step).sub(lump.at).multiplyScalar(stiff);
+          pull.addScaledVector(moving, drag).addScaledVector(lump.speed, -drag);
+          lump.speed.addScaledVector(pull, step);
+          lump.at.addScaledVector(lump.speed, step);
+        }
+        lump.was.copy(middle);
+        // Seen from the bone, and held back more and more the further it goes.
+        const off = uniforms.uLumps.value[i].copy(lump.at).sub(middle);
+        off.transformDirection(pullBack.copy(bones[bone].matrixWorld).invert()).multiplyScalar(most * lump.amount * Math.tanh(lump.at.distanceTo(middle) / most));
+      });
+      hanging = true;
+      return uniforms.uLumps.value[0].y;
     },
     /** Call every frame; `at` is the touched spot on the shaped surface, or null. */
     step(dt: number, at: THREE.Vector3 | null) {
@@ -113,7 +184,12 @@ export function createSoftBody() {
           const others = dents.filter((dent) => dent !== current);
           current = others.reduce((calmest, dent) => (Math.abs(dent.depth) < Math.abs(calmest.depth) ? dent : calmest));
         }
-        if (jumped || !pressing) minimumLeft = MIN_PRESS;
+        if (jumped || !pressing) {
+          minimumLeft = MIN_PRESS;
+          // The fat under it is sent wobbling.
+          const far = LUMPS.map(({ z }) => Math.abs(at.z - z));
+          fat[far.indexOf(Math.min(...far))].speed.y += at.y < 0 ? POKE : -POKE;
+        }
         current.at.copy(at);
       }
       pressing = at !== null;
@@ -154,7 +230,9 @@ export function createSoftBody() {
           `#include <begin_vertex>
           float dentHeight = dentAt(position).w * softness;
           transformed += normal * dentHeight + vec3(sag.x, 0.0, sag.y) * uSettled;
-          transformed += uWobble * softness * (0.3 + 0.7 * smoothstep(0.25, -0.45, position.y));
+          vec3 sway = uLumps[0] * lumps.x + uLumps[1] * lumps.y + uLumps[2] * lumps.z;
+          // What is thrown down comes out at the sides.
+          transformed += sway - vec3(position.x * 0.8 * sway.y, 0.0, 0.0);
           vHollow = clamp(-dentHeight / ${PRESS_DEPTH}, 0.0, 1.0);`,
         );
     },

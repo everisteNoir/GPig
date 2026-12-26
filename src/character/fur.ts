@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { COAT_LINE, type Coat } from './coat';
-import { FOOT_SKIN, LANDMARKS } from './guineaPigConfig';
+import { FOOT_SKIN, LANDMARKS, NOSE_SKIN } from './guineaPigConfig';
 import { near, smoothstep } from './math';
 import { GARMENT } from './outfit';
 import { PRESS_DEPTH, type SoftBody } from './softBody';
@@ -15,8 +15,9 @@ export function furAmounts(base: ArrayLike<number>, fluff = 0): Float32Array {
   const amounts = new Float32Array(base.length / 3);
   for (let v = 0; v < amounts.length; v++) {
     const [x, y, z] = [base[v * 3], base[v * 3 + 1], base[v * 3 + 2]];
-    let bare = near(x, y, z, LANDMARKS.nose, 0.14, 0.3);
-    for (const { centre, radii } of FOOT_SKIN) {
+    // Down to its lips it is furry, but the hairs there are short.
+    let bare = 0.82 * near(x, y, z, LANDMARKS.mouth, 0.1, 0.3);
+    for (const { centre, radii } of [NOSE_SKIN, ...FOOT_SKIN]) {
       const out = Math.hypot((x - centre[0]) / radii[0], (y - centre[1]) / radii[1], (z - centre[2]) / radii[2]);
       bare = Math.max(bare, 1 - smoothstep(0.95, 1.4, out));
     }

@@ -3,6 +3,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Spot } from '../behavior/pen';
 import type { Scenery, Space } from '../spaces/space';
 
+/** How high above the floor the camera looks. */
+const EYES = 0.7;
+
 export function createScene(container: HTMLElement) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.shadowMap.enabled = true;
@@ -16,7 +19,7 @@ export function createScene(container: HTMLElement) {
   camera.position.set(4.6, 2.7, 5.7);
 
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.set(0, 0.7, 0);
+  controls.target.set(0, EYES, 0);
   controls.enablePan = false;
   controls.enableDamping = true;
   controls.minDistance = 3;
@@ -34,6 +37,7 @@ export function createScene(container: HTMLElement) {
 
   let scenery: Scenery | null = null;
   let haze: Space['mood']['fog'] = [0, 0];
+  const light = new THREE.Vector3();
   let grass = 1;
   const setGrass = (amount: number) => {
     grass = amount;
@@ -59,6 +63,7 @@ export function createScene(container: HTMLElement) {
     ambient.intensity = mood.ambient[2];
     sun.color.set(mood.sun[0]);
     sun.intensity = mood.sun[1];
+    light.set(...(mood.from ?? [6, 10, 6]));
     scenery = build(renderer.capabilities.getMaxAnisotropy());
     scene.add(...scenery.objects);
     setGrass(grass);
@@ -66,12 +71,15 @@ export function createScene(container: HTMLElement) {
     const { target } = controls;
     camera.position.x += pen.home.x - target.x;
     camera.position.z += pen.home.z - target.z;
-    target.set(pen.home.x, target.y, pen.home.z);
+    camera.position.y += EYES - target.y;
+    target.set(pen.home.x, EYES, pen.home.z);
   };
 
   // Part of the window covered by a panel; the animal is framed in what is left.
   let covered = { right: 0, bottom: 0 };
   let closer = 0;
+  /** Less than 1 where two of them side by side would not fit in the picture. */
+  let room = 1;
   /** Keeps the whole animal visible on narrow windows. */
   const zoomOut = () => {
     const { clientWidth, clientHeight } = container;
@@ -81,7 +89,7 @@ export function createScene(container: HTMLElement) {
     const { clientWidth, clientHeight } = container;
     renderer.setSize(clientWidth, clientHeight);
     camera.aspect = clientWidth / clientHeight;
-    camera.zoom = zoomOut() * (1 + closer);
+    camera.zoom = zoomOut() * (1 + closer) * room;
     camera.setViewOffset(clientWidth, clientHeight, covered.right / 2, covered.bottom / 2, clientWidth, clientHeight);
   };
   new ResizeObserver(resize).observe(container);
@@ -96,7 +104,7 @@ export function createScene(container: HTMLElement) {
   const punch = (amount: number) => {
     if (amount === closer) return;
     closer = amount;
-    camera.zoom = zoomOut() * (1 + closer);
+    camera.zoom = zoomOut() * (1 + closer) * room;
     camera.updateProjectionMatrix();
   };
 
@@ -114,26 +122,32 @@ export function createScene(container: HTMLElement) {
 
   /**
    * Keeps an animal in the picture wherever it goes, together with the other one when that is
-   * near, and both of them in the sunlight. Call every frame.
+   * near, and both of them in the sunlight. When they do something `together`, it makes sure that
+   * both can be seen. Call every frame.
    */
-  const follow = (dt: number, one: Spot, other: Spot) => {
+  const follow = (dt: number, one: Spot, other: Spot, together = false) => {
     const { target } = controls;
-    const apart = Math.hypot(one.x - other.x, one.z - other.z);
-    const middle = { x: (one.x + other.x) / 2, z: (one.z + other.z) / 2 };
-    const share = 1 - THREE.MathUtils.smoothstep(apart, 3, 5);
-    const pig = { x: one.x + (middle.x - one.x) * share, z: one.z + (middle.z - one.z) * share };
-    const ease = 1 - Math.exp(-4.5 * dt);
-    const [dx, dz] = [(pig.x - target.x) * ease, (pig.z - target.z) * ease];
-    target.x += dx;
-    target.z += dz;
-    camera.position.x += dx;
-    camera.position.z += dz;
+    const [here, there] = [one, other].map(({ x, y = 0, z }) => new THREE.Vector3(x, y, z));
+    const apart = here.distanceTo(there);
+    const middle = here.clone().lerp(there, 0.5);
+    const share = 1 - THREE.MathUtils.smoothstep(apart, 4, 6);
+    const pig = here.lerp(middle, share);
+    const step = pig.clone().setY(pig.y + EYES).sub(target).multiplyScalar(1 - Math.exp(-4.5 * dt));
+    target.add(step);
+    camera.position.add(step);
     controls.update();
+    const across = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * controls.getDistance() * camera.aspect) / zoomOut();
+    const fits = together ? Math.min(1, across / (apart + 3.2)) : 1;
+    if (Math.abs(fits - room) > 0.001) {
+      room += (fits - room) * (1 - Math.exp(-3 * dt));
+      camera.zoom = zoomOut() * (1 + closer) * room;
+      camera.updateProjectionMatrix();
+    }
     camera.updateMatrixWorld();
     [fog.near, fog.far] = haze.map((far) => far + controls.getDistance());
     placeSky();
-    sun.target.position.set(middle.x, 0, middle.z);
-    sun.position.set(middle.x + 6, 10, middle.z + 6);
+    sun.target.position.copy(middle);
+    sun.position.copy(middle).add(light);
     const reach = apart / 2 + 2.5;
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, bottom: -reach, top: reach });
     sun.shadow.camera.updateProjectionMatrix();

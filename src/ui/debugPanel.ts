@@ -13,7 +13,7 @@ export function createDebugPanel(play: (name: Behavior) => void) {
     ['pawLiftRight', 0, 1], ['chew', -1, 1], ['hop', 0, 0.45], ['turn', -0.8, 0.8],
     ['rear', 0, 1.2], ['stretch', 0, 1], ['squash', -1, 1], ['gaitSin', -1, 1], ['gaitCos', -1, 1], ['scratch', 0, 1], ['stand', -0.5, 1],
     ['long', 0, 1], ['boundSin', -1, 1], ['boundCos', -1, 1], ['bend', -0.4, 0.4],
-    ['pitch', -0.4, 0.5], ['fly', 0, 1], ['flop', -1, 1],
+    ['pitch', -0.4, 0.5], ['fly', 0, 1], ['flop', -1, 1], ['flip', 0, 6.28],
   ];
   for (const [key, min, max] of ranges) {
     const label = document.createElement('label');

@@ -1,6 +1,6 @@
 # Cavia
 
-Two small interactive 3D guinea pigs that live together on a web page, in a garden, a snow camp or an empty swimming pool. Built with TypeScript, Vite and Three.js (WebGL).
+Two small interactive 3D guinea pigs that live together on a web page, in a garden, a snow camp or on a quiet beach. Built with TypeScript, Vite and Three.js (WebGL).
 
 ## Run
 
@@ -17,11 +17,13 @@ Stroke or tap a guinea pig to pet it, with a mouse or a finger. The camera follo
 
 One of them is calm and orange. The other, after a guinea pig from Thailand called Apo, is a fat butter-coloured loaf with a slightly lost look on its face.
 
-The list in the toolbar takes it to another space. The **Garden** has a house, hay, a water bottle and a tunnel. In the **Snow camp** at dusk it warms itself by a fire that nobody is sitting at, and sleeps in the tent. In the **Empty pool** it runs laps round the water, watched by a very large rubber duck.
+The list in the toolbar takes it to another space. The **Garden** has a house, hay, a water bottle and a tunnel. In the **Snow camp** at dusk it warms itself by a fire that nobody is sitting at, and sleeps in the tent. On the **Quiet beach** at sundown there is nobody but the two of them, a drinks machine and a very large rubber duck out at sea. Each space has several storeys, like a real guinea pig's home: ramps lead up to platforms where they look around, rest and sleep.
 
-**Snap lettuce** calls them: they hear the snap wherever they are, prick up their ears, whistle, run over and eat a leaf each, side by side. **Carrot** and **Treat** offer them something where they are.
+**Snap lettuce** calls them: they hear the snap wherever they are, prick up their ears, whistle, run over and eat a leaf each, side by side. **Treat** offers them a carrot or a strawberry where they are. With **For one** instead of **For both**, only the one you touched last gets something; an arrow shows which one that is. The other one comes to stand next to it and glares, and quite often picks a fight when the food is gone.
 
-**Dance…** has five moves after the animals that got famous for them: a UIA spin, a chipi dance, a happy bounce, "Huh?" and a dramatic look. They come together, face you and start at the same time, to a tune sung by guinea pigs. Now and then one of them does it of its own accord.
+**Dance…** has eight moves after the animals that got famous for them: a UIA spin, a chipi dance, a happy bounce, "Huh?", a sad hamster, a dragon bop, a backflip and a very chill guy. They come together, face you and dance with some room between them, each on its own beat. Once in a while one of them does it of its own accord.
+
+**Sing…** has five old tunes, from Happy Birthday to Jingle Bells, whistled in the voice of a real guinea pig. Together they sing in two voices, and Frère Jacques in a round.
 
 They look for each other's company: they touch noses, lie down side by side and run laps after one another. Every so often saying hello goes wrong, and there is a short cartoon squabble with a cloud of dust, stars and all the noises that belong to it. Nobody gets hurt, they make up straight away, and a hand on one of them ends it.
 
@@ -35,7 +37,7 @@ Left alone each gets on with its day. It walks about and runs laps, jumping what
 | Back and sides | breathes slowly and squints |
 | Belly and paws | squirms and looks down |
 
-The back and belly give under your hand and spring back, and the hairs under it lie down. **Squishy touch** in Settings turns this off.
+The back and belly give under your hand and spring back, and the hairs under it lie down. Belly, rump and cheeks also jiggle by themselves when it runs, jumps and lands. **Squishy touch** in Settings turns this off.
 
 **Body** opens sliders for body fullness, body length, belly, width, height, cheeks and neck, with reset. 50% is the default guinea pig.
 
@@ -55,15 +57,15 @@ Add `?debug` to the address for rig sliders, a frame counter and the name of the
 - `src/pet.ts` ties together everything that belongs to one guinea pig.
 - `src/character/rig.ts` builds the skeleton, refits it when the shape changes, and bends each leg so that its paw stays where it is put. It also holds the timing of a running bound, read off slow-motion film.
 - `src/character/eyes.ts` paints the eyes and eyelids in the coat shader, with a glint that always faces the viewer, so they look alive on every coat.
-- `src/character/softBody.ts` presses a few damped springs into the surface; the vertex shader spreads each dent smoothly over the torso, keeping the face and feet firm. It also lets the flanks sag over the feet at rest.
+- `src/character/softBody.ts` presses a few damped springs into the surface; the vertex shader spreads each dent smoothly over the torso, keeping the face and feet firm. The fat on belly, rump and jowls hangs on springs of its own that follow the bones. It also lets the flanks sag over the feet at rest.
 - `src/character/fur.ts` draws shell fur; `whiskers.ts` adds whiskers.
 - `src/character/coat.ts` paints patterns from each point's position on the model. The default coat is the photo texture on the head, continued by paint on the body; `coatSettings.ts` holds the choices.
-- `src/character/springs.ts` pulls each part of the pose along on a spring, so that movements swing a little past their end, and lets the belly wobble.
+- `src/character/springs.ts` pulls each part of the pose along on a spring, so that movements swing a little past their end.
 - `src/character/accessories.ts` models what it can wear, and `outfit.ts` puts it on: loose parts hang on springs. The cape is the body's own surface drawn once more, further out, so it stretches and moves with it.
 - `src/interaction/` handles petting: `regions.ts` names body parts by their place on the original model, `petting.ts` tells a stroke from a camera drag, and `reactions.ts` turns touches into poses.
-- `src/behavior/` decides what it does next, matches its steps to its speed, and draws the food. `pen.ts` takes the layout of a space and finds the way round everything in it. `herd.ts` is for what they do together, `memes.ts` has the dances and `fight.ts` the squabble, which `src/scene/brawl.ts` hides in flat dust.
-- `src/spaces/` has one file for each space, with its layout, its light and haze, and what it is built of: mostly a single painted mesh. `build.ts` holds the shared tools. To add a space, write another file like `poolHall.ts` and list it in `index.ts`; the tests then check that the guinea pig can live there.
-- `src/sound/` works out which sounds its movements make (`cues.ts`) and plays them with Web Audio (`sounds.ts`): recordings for its voice and its chewing, synthesised noise for its steps, its sniffing and the snap of the lettuce. `tunes.ts` has the notes for the dances and the squabble.
+- `src/behavior/` decides what it does next, matches its steps to its speed, and draws the food. `pen.ts` takes the layout of a space and finds the way round everything in it and up its ramps. `herd.ts` is for what they do together, `memes.ts` has the dances, `songs.ts` the songs and `fight.ts` the squabble, which `src/scene/brawl.ts` hides in flat dust.
+- `src/spaces/` has one file for each space, with its layout, its light and haze, and what it is built of: mostly a single painted mesh. `build.ts` holds the shared tools. To add a space, write another file like `beach.ts` and list it in `index.ts`; the tests then check that the guinea pig can live there.
+- `src/sound/` works out which sounds its movements make (`cues.ts`) and plays them with Web Audio (`sounds.ts`): recordings for its voice and its chewing, synthesised noise for its steps, its sniffing and the snap of the lettuce. `tunes.ts` has the notes for the dances and the squabble. For the songs, `whistle.ts` bends a recorded wheek, which slides up all the time, so that it stays on the note.
 - `src/scene/quality.ts` defines the quality levels and the automatic step down.
 - `src/character/guineaPigConfig.ts` holds the landmarks and leg joints shared by the app and the model script.
 

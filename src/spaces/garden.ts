@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createPen, type Pen } from '../behavior/pen';
 import { smoothstep } from '../character/math';
-import { addLogs, BARK, box, createBuilder, createContactShadows, createGround, createSeeThrough, ringsAround, seeded, WOOD, type Builder } from './build';
+import { addLogs, BARK, box, createBuilder, createContactShadows, createGround, createSeeThrough, createTiers, ringsAround, seeded, underTiers, WOOD, type Builder } from './build';
 import type { Space } from './space';
 
 const FENCE = 12;
@@ -16,7 +16,8 @@ const pen = createPen({
   tunnel: 308,
   house: { at: 192, away: 9.9 },
   hay: { at: 148, away: 9.8 },
-  spout: { at: 274, away: 11.2 },
+  spout: { at: 122, away: 11.2 },
+  tiers: { foot: { at: 304, away: 9.9 }, decks: [{ at: 275, away: 9.8, radius: 2.2, height: 0.95 }, { at: 232, away: 10.2, radius: 2.6, height: 1.9 }] },
   grass: true,
 });
 const { house: HOUSE, hay: HAY, spout: SPOUT, tunnel: TUNNEL, track: TRACK } = pen as { [K in keyof Pen]: NonNullable<Pen[K]> };
@@ -265,7 +266,7 @@ function createTufts(uniforms: { uTime: { value: number }; uPigs: { value: THREE
   const count = 7600;
   const tufts = new THREE.InstancedMesh(blade, material, count);
   const [one, colour] = [new THREE.Object3D(), new THREE.Color()];
-  const busy = (x: number, z: number) => Math.hypot(x - HOUSE.x, z - HOUSE.z) < 1.6 || Math.hypot(x - HAY.x, z - HAY.z) < HAY.radius || Math.hypot(x - TUNNEL.x, z - TUNNEL.z) < 1;
+  const busy = (x: number, z: number) => Math.hypot(x - HOUSE.x, z - HOUSE.z) < 1.6 || Math.hypot(x - HAY.x, z - HAY.z) < HAY.radius || Math.hypot(x - TUNNEL.x, z - TUNNEL.z) < 1 || pen.decks.some((deck) => Math.hypot(x - deck.x, z - deck.z) < deck.radius + 0.05) || pen.ramps.some(({ low, high }) => [0, 0.25, 0.5, 0.75].some((t) => Math.hypot(low.x + (high.x - low.x) * t - x, low.z + (high.z - low.z) * t - z) < 0.75));
   for (let i = 0; i < count; ) {
     const [turn, away] = [random() * Math.PI * 2, (FENCE + 3) * Math.sqrt(random())];
     const [x, z] = [Math.sin(turn) * away, Math.cos(turn) * away];
@@ -310,11 +311,13 @@ export const garden: Space = {
     );
     const things = new THREE.Mesh(builder.build(), seeThrough.material);
     things.receiveShadow = true;
+    // Two stumps of trees that must have been very old.
+    const tiers = createTiers(pen, { legs: 'stump', side: 0x7d5f45, floor: [0xd8b483, 0xc49a68], plank: [0xc79a66, 0xa97c4e] });
     const tufts = createTufts(uniforms);
     const all = tufts.count;
-    const shadows = createContactShadows([[TUNNEL, 4, 3.6, TUNNEL.turn], [HOUSE, 5.4, 5.4, HOUSE.turn], [HAY, 3.2, 3.2, 0]], pen, '20 34 12');
+    const shadows = createContactShadows([[TUNNEL, 4, 3.6, TUNNEL.turn], [HOUSE, 5.4, 5.4, HOUSE.turn], [HAY, 3.2, 3.2, 0], ...underTiers(pen)], pen, '20 34 12');
     return {
-      objects: [createLawn(anisotropy), shadows, things, tufts],
+      objects: [createLawn(anisotropy), shadows, things, tiers.mesh, tufts],
       setGrass(amount) {
         tufts.count = Math.round(all * amount);
         tufts.visible = amount > 0;
@@ -323,6 +326,7 @@ export const garden: Space = {
         uniforms.uTime.value += dt;
         uniforms.uPigs.value.forEach((spot, i) => spot.set(all[i].x, all[i].z));
         seeThrough.look(pig, camera);
+        tiers.look(pig, camera);
       },
     };
   },

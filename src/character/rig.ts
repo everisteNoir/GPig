@@ -135,12 +135,14 @@ export interface Pose {
   fly: number;
   /** Lies flat out with its hind legs kicked back, soles up: 1 leaning to its left, -1 to its right. */
   flop: number;
+  /** Turns the whole animal over backwards about its middle, in radians. */
+  flip: number;
 }
 
 export const REST_POSE: Pose = {
   breath: 0, headYaw: 0, headPitch: 0, headRoll: 0, earLeft: 0, earRight: 0, pawLift: 0, wiggle: 0, nose: 0,
   pawLiftRight: 0, chew: 0, hop: 0, turn: 0, rear: 0, stretch: 0, squash: 0, gaitSin: 0, gaitCos: 0, scratch: 0, stand: 0, long: 0,
-  boundSin: 0, boundCos: 0, bend: 0, pitch: 0, fly: 0, flop: 0,
+  boundSin: 0, boundCos: 0, bend: 0, pitch: 0, fly: 0, flop: 0, flip: 0,
 };
 
 /** The mesh is made standing. At rest the body sits this far lower, over folded legs. */
@@ -192,6 +194,8 @@ const AIRBORNE = {
 
 /** Sitting up on its haunches: how far the hips tip back and move, and how the head and front paws make up for it. */
 const UPRIGHT = { hips: 0.75, up: 0.16, along: -0.32, head: 0.8, paws: { y: 0.05, z: -0.12, tilt: 0.9 } };
+
+const MIDDLE = 0.85;
 
 const between = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
@@ -292,8 +296,12 @@ export function applyPose(bones: Record<BoneName, THREE.Bone>, pose: Pose): void
   jaw.position.y -= Math.max(0, pose.chew) * 0.024;
   jaw.position.x += pose.chew * 0.016;
 
-  root.position.y += pose.hop;
-  root.rotation.y = pose.turn;
+  // Over backwards about a point this high above the floor.
+  const over = MIDDLE * Math.sin(pose.flip);
+  root.position.y += pose.hop + MIDDLE * (1 - Math.cos(pose.flip));
+  root.position.x += Math.sin(pose.turn) * over;
+  root.position.z += Math.cos(pose.turn) * over;
+  root.rotation.set(-pose.flip, pose.turn, 0, 'YXZ');
   root.scale.set(1 + pose.squash * 0.05, 1 - pose.squash * 0.09, 1 + pose.squash * 0.04);
 
   const walking = Math.hypot(pose.gaitSin, pose.gaitCos);

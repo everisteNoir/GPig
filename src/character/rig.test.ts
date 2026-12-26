@@ -127,6 +127,17 @@ describe('rig', () => {
     }
   });
 
+  it('goes right over in a flip, in one piece, and lands as it was', () => {
+    const [standing, over, round] = [0, Math.PI, Math.PI * 2].map((flip) => posed({ ...REST_POSE, stand: 1, fly: 1, flip, hop: 0 }));
+    const top = Math.max(...standing.map(({ y }) => y));
+    const feet = ownedBy('hindPawLeft');
+    for (const v of feet) expect(over[v].y).toBeGreaterThan(top - 0.5);
+    expect(lowest(over)).toBeGreaterThan(lowest(standing) - 0.2);
+    // Every point is as far from its neighbour as before.
+    for (let v = 40; v < count; v += 40) expect(over[v].distanceTo(over[v - 40])).toBeCloseTo(standing[v].distanceTo(standing[v - 40]), 4);
+    expect(worst(round.map((point, v) => point.distanceTo(standing[v])))).toBeLessThan(1e-4);
+  });
+
   it('steps in diagonal pairs', () => {
     const [rest, stepping] = [posed(REST_POSE), posed({ ...REST_POSE, gaitSin: 1 })];
     const moved = (name: (typeof BONE_NAMES)[number]) => {
@@ -170,7 +181,7 @@ describe('rig', () => {
     const points = posed({
       breath: 1, headYaw: 0.45, headPitch: 0.3, headRoll: 0.3, earLeft: 0.5, earRight: 0.5, pawLift: 1, wiggle: 0.08, nose: 1,
       pawLiftRight: 1, chew: 1, hop: 0.45, turn: 0.8, rear: 1.2, stretch: 1, squash: 1, gaitSin: 1, gaitCos: 1, scratch: 1, stand: 1, long: 1,
-      boundSin: 1, boundCos: 0, bend: 0.4, pitch: 0.4, fly: 0.5, flop: 1,
+      boundSin: 1, boundCos: 0, bend: 0.4, pitch: 0.4, fly: 0.5, flop: 1, flip: 1,
     });
     expect(points.every((point) => Number.isFinite(point.x + point.y + point.z))).toBe(true);
     const seen = new Map<string, THREE.Vector3>();

@@ -23,6 +23,8 @@ export interface Space {
     /** Light from above, light from below, and how strong they are. */
     ambient: [number, number, number];
     sun: [number, number];
+    /** Which way the sunlight comes from, if not from the usual side. */
+    from?: [number, number, number];
   };
   build(anisotropy: number): Scenery;
 }
