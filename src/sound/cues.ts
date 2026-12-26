@@ -2,7 +2,7 @@ import type { Meal } from '../behavior/behavior';
 import { BOUNDING, type Pose } from '../character/rig';
 import type { Region } from '../interaction/regions';
 
-export type Sound = 'snap' | 'wheek' | 'squeak' | 'crunch' | 'sniff' | 'step';
+export type Sound = 'snap' | 'wheek' | 'squeak' | 'crunch' | 'munch' | 'sprout' | 'rip' | 'sniff' | 'step' | 'shutter';
 
 export interface Cue {
   sound: Sound;
@@ -40,6 +40,7 @@ function footing({ gaitSin, gaitCos, boundSin, boundCos }: Pose): { feet: string
 export function createCues(slow = 0) {
   let before: Moment | null = null;
   let purr = 0;
+  let tearing = false;
   /** Seconds until it whistles for the lettuce it has heard. */
   let whistle = Infinity;
 
@@ -49,6 +50,12 @@ export function createCues(slow = 0) {
     if (held(now.meal) === 'lettuce' && held(before?.meal) !== 'lettuce') cues.push({ sound: 'snap', volume: 1 });
     // Whistles for its food.
     else if (held(now.meal) && !held(before?.meal)) cues.push({ sound: 'wheek', volume: 1 });
+    // Up comes some grass, and off comes a mouthful of it.
+    const [grew, grows] = [before?.meal?.tuft, now.meal?.tuft];
+    if (grows && !grew) cues.push({ sound: 'sprout', volume: 1 });
+    const torn = grows !== undefined && grew !== undefined && grows.left < grew.left;
+    if (torn && !tearing) cues.push({ sound: 'rip', volume: 1 });
+    tearing = torn;
     if (now.behavior === 'perk' && before?.behavior !== 'perk') whistle = HEARS_AFTER + slow;
     whistle -= dt;
     if (whistle <= 0) {
@@ -65,7 +72,7 @@ export function createCues(slow = 0) {
       if (last.pose.hop > 0 && now.pose.hop <= 0) cues.push({ sound: 'step', volume: 1 });
       if (now.region === 'belly' && last.region !== 'belly') cues.push({ sound: 'squeak', volume: 0.7 });
       // While it whistles its mouth moves too, but the lettuce is still far away.
-      if (now.meal && now.meal.left > 0 && now.behavior !== 'perk' && rises('chew', 0.3)) cues.push({ sound: 'crunch', volume: held(now.meal) ? 1 : 0.35 });
+      if (now.meal && now.meal.left > 0 && now.behavior !== 'perk' && rises('chew', 0.3)) cues.push(held(now.meal) ? { sound: 'crunch', volume: 1 } : { sound: 'munch', volume: now.meal.tuft ? 1 : 0.6 });
       // Licking at the water bottle.
       if (now.behavior === 'drink' && rises('chew', 0.3)) cues.push({ sound: 'sniff', volume: 0.7 });
       if (rises('nose', 0.75)) cues.push({ sound: 'sniff', volume: 1 });

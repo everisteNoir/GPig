@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { Pen, Spot } from '../behavior/pen';
+import type { Sky } from '../scene/sky';
 
 /** What a space is built of, as long as it is on show. */
 export interface Scenery {
@@ -15,8 +16,7 @@ export interface Space {
   name: string;
   pen: Pen;
   mood: {
-    /** The background, in CSS. `--horizon` is how far down the picture the horizon is. */
-    sky: string;
+    sky: Sky;
     /** The colour everything fades into, and how far beyond the animal that begins and ends. */
     haze: number;
     fog: [near: number, far: number];

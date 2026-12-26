@@ -7,7 +7,8 @@ import { toShape } from './character/bodySettings';
 import { BREED_NAMES, BREEDS } from './character/breeds';
 import { loadModel } from './character/loadGuineaPig';
 import { createPetting } from './interaction/petting';
-import { createPet } from './pet';
+import { createPet, type Pet } from './pet';
+import { createPhotoMode } from './photo/photoMode';
 import { createBrawl } from './scene/brawl';
 import { createScene } from './scene/createScene';
 import { createPointer } from './scene/pointer';
@@ -31,7 +32,8 @@ async function start() {
   const herd = createHerd(SPACES[space].pen, BREED_NAMES.length);
 
   const container = document.querySelector<HTMLElement>('#scene')!;
-  const { renderer, scene, camera, controls, setCovered, setSharpness, setGrass, enter, follow, punch } = createScene(container);
+  const view = createScene(container);
+  const { renderer, scene, camera, controls, setCovered, setSharpness, setGrass, enter, follow, punch } = view;
   enter(SPACES[space]);
   const model = await loadModel(renderer.capabilities.getMaxAnisotropy());
   const pets = BREED_NAMES.map((name, i) => createPet(name, model, herd.members[i], scene, i));
@@ -66,8 +68,12 @@ async function start() {
     for (const { pig } of pets) pig.setSquish(squish);
     applyQuality();
   });
+  let photo: ReturnType<typeof createPhotoMode> | null = null;
   const panels = [await setupAppearancePanel(pets), setupWardrobe(chosen), setupBodyPanel(chosen)];
-  setupPanels(setCovered);
+  setupPanels((right, bottom) => {
+    setCovered(right, bottom);
+    photo?.setCovered(right, bottom);
+  });
   status.hidden = true;
 
   const showBrawl = createBrawl(scene);
@@ -97,9 +103,39 @@ async function start() {
       list.value = '';
     });
   }
+  let { pen } = SPACES[space];
   setupSpacePicker(space, (name) => {
-    herd.move(SPACES[name].pen);
+    ({ pen } = SPACES[name]);
+    herd.move(pen);
     enter(SPACES[name]);
+  });
+  const choose = (pet: Pet) => {
+    chosen = pet;
+    for (const show of panels) show(chosen);
+    if (alone() || photo?.on) pointer.show();
+    if (photo?.on) photo.changed();
+  };
+  photo = createPhotoMode({
+    view, pets, choose,
+    chosen: () => chosen,
+    pen: () => pen,
+    toggled(on) {
+      petting.chooseOnly(on);
+      sounds.update([], 0, null, 0, false);
+    },
+    posed: () => showBrawl(null, [], camera),
+    finely(shoot) {
+      pointer.hide();
+      const { fur } = LEVELS[level!];
+      if (fur !== 'high') for (const { pig } of pets) pig.setFur('high');
+      const picture = shoot();
+      if (fur !== 'high') for (const { pig } of pets) pig.setFur(fur);
+      return picture;
+    },
+  });
+  document.querySelector('#photo-take')!.addEventListener('click', () => {
+    void photo!.take();
+    sounds.update([{ sound: 'shutter', volume: 1 }], 0, null, 0, false);
   });
   let frames = 0;
   let since = performance.now();
@@ -107,13 +143,15 @@ async function start() {
   renderer.setAnimationLoop((now) => {
     const dt = THREE.MathUtils.clamp((now - previous) / 1000, 0, 0.1);
     // Dragging a body slider is slow at any level: that is no reason to go down.
-    if (options.quality === 'auto' && bodyPanel.hidden && auto.watch(now - previous)) applyQuality();
+    if (options.quality === 'auto' && bodyPanel.hidden && !photo?.on && auto.watch(now - previous)) applyQuality();
     previous = now;
     const touch = petting.update();
-    if (touch && touch.pet !== chosen) {
-      chosen = touch.pet;
-      for (const show of panels) show(chosen);
-      if (alone()) pointer.show();
+    if (touch && touch.pet !== chosen) choose(touch.pet);
+    if (photo?.on) {
+      pointer.update(dt, photo.update(dt), camera);
+      for (const { pig } of pets) pig.update(camera);
+      renderer.render(scene, camera);
+      return;
     }
     if (!touch) watched = chosen;
     const states = pets.map((pet) => pet.update(dt, now, touch?.pet === pet ? touch : null, camera, pet === chosen ? debug?.pose : undefined));

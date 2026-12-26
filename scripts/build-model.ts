@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { weldedNormals, weldIds } from '../src/character/bodyShape';
-import { LANDMARKS, LEG_JOINTS, type Point } from '../src/character/guineaPigConfig';
+import { LANDMARKS, LEG_JOINTS, LIP_HALF, lipLine, TONGUE_ROOT, type Point } from '../src/character/guineaPigConfig';
 import { near, smoothstep } from '../src/character/math';
 import { BONE_NAMES, legExit, type BoneName } from '../src/character/rig';
 
@@ -377,8 +377,21 @@ function toes(side: 1 | -1) {
 
 type Influence = [BoneName, number];
 
+/**
+ * How much a point goes with the lower jaw. Around the corners of the mouth this runs from the one lip
+ * to the other, so that the slit opens to an oval and the skin next to it stretches evenly.
+ * `lip` tells the two lips apart where they meet: 1 is the upper one, -1 the lower.
+ */
+function jawShare(x: number, y: number, z: number, lip = 0): number {
+  const [across, up] = [x / LIP_HALF, (y - lipLine(x)) / LIP_HALF];
+  const b = across * across + up * up - 1;
+  const q = (b + Math.sqrt(b * b + 4 * up * up)) / 2;
+  const angle = lip ? lip * Math.sqrt(Math.max(0, 1 - across * across)) : up / Math.sqrt(Math.max(q, 1e-9));
+  return (0.5 - 0.5 * Math.max(-1, Math.min(1, angle))) * near(x, y, z, [0, -0.2, 1.15], 0.15, 0.5);
+}
+
 /** Which bones move a point of the skin, going by the parts of the body it is nearest to. */
-function skinBones(x: number, y: number, z: number, trunk: number): Influence[] {
+function skinBones(x: number, y: number, z: number, trunk: number, lip?: number): Influence[] {
   const side = x >= 0 ? 'Left' : 'Right';
   const ax = Math.abs(x);
   const [front, hind] = [LEGS.front(ax, y, z), LEGS.hind(ax, y, z)];
@@ -408,12 +421,12 @@ function skinBones(x: number, y: number, z: number, trunk: number): Influence[] 
   const forward = smoothstep(-0.9, 0.3, z);
   const ear = near(ax, y, z, LANDMARKS.earCenters[0], 0.09, 0.19);
   const nose = near(x, y, z, LANDMARKS.nose, 0.08, 0.2);
-  const jaw = near(x, y, z, LANDMARKS.mouth, 0.05, 0.17);
+  const jaw = jawShare(x, y, z, lip);
   influences.push(
     [`ear${side}`, body * ear],
     ['head', body * (1 - ear) * onHead * (1 - nose) * (1 - jaw)],
-    ['nose', body * (1 - ear) * onHead * nose],
-    ['jaw', body * (1 - ear) * onHead * (1 - nose) * jaw],
+    ['nose', body * (1 - ear) * onHead * nose * (1 - jaw)],
+    ['jaw', body * (1 - ear) * onHead * jaw],
     ['chest', body * (1 - ear) * (1 - onHead) * forward],
     ['hips', body * (1 - ear) * (1 - onHead) * (1 - forward)],
   );
@@ -472,7 +485,8 @@ const headAt = append(headSide.triangles, placed, (v) => [
 const seam = [...bodySide.ring.map((v) => bodyAt.get(v)!), ...headSide.ring.map((v) => headAt.get(v)!)];
 triangles.push(...sew(positions, bodySide.ring.map((v) => bodyAt.get(v)!), headSide.ring.map((v) => headAt.get(v)!)));
 
-// Even out the new skin, and the seam more than the rest. The face is left alone.
+// Even out the new skin, and the seam more than the rest. The face is left alone, but for a deep
+// crease in the middle of the lips, through which there is no slitting them.
 {
   const weld = weldIds(positions);
   const around: Set<number>[] = [];
@@ -497,6 +511,10 @@ triangles.push(...sew(positions, bodySide.ring.map((v) => bodyAt.get(v)!), headS
   weld.forEach((id, v) => first.has(id) || first.set(id, v));
   const at = Array.from({ length: first.size }, (_, id) => new THREE.Vector3().fromArray(positions, first.get(id)! * 3));
   const onBody = new Set([...bodyAt.values()].map((v) => weld[v]));
+  at.forEach(({ x, y, z }, id) => {
+    const crease = near(x, y, z, [0, -0.15, 1.24], 0.045, 0.085);
+    if (crease > 0) amount.set(id, 0.7 * crease);
+  });
   for (let pass = 0; pass < 8; pass++) {
     const before = at.map((point) => point.clone());
     at.forEach((point, id) => {
@@ -511,27 +529,186 @@ triangles.push(...sew(positions, bodySide.ring.map((v) => bodyAt.get(v)!), headS
   weld.forEach((id, v) => at[id].toArray(positions, v * 3));
 }
 
+// ---------------------------------------------------------------- the mouth
+// The skin of the head is closed. It is made finer around the lips, and slit open along the line between them.
+
+/** A new vertex on the way from `a` to `b`. */
+function between(a: number, b: number, t: number): number {
+  for (let axis = 0; axis < 3; axis++) positions.push(positions[a * 3 + axis] * (1 - t) + positions[b * 3 + axis] * t);
+  for (let axis = 0; axis < 2; axis++) uvs.push(uvs[a * 2 + axis] * (1 - t) + uvs[b * 2 + axis] * t);
+  textured.push(textured[a] * (1 - t) + textured[b] * t);
+  return positions.length / 3 - 1;
+}
+const pointAt = (v: number) => positions.slice(v * 3, v * 3 + 3) as unknown as Point;
+
+for (const [reach, high] of [[0.17, 1], [0.12, 0.035]]) {
+  const halves = new Map<string, number>();
+  /** The middle of an edge, if it is near the lips. This has to depend on where it is alone, so that neighbours agree. */
+  const half = (a: number, b: number) => {
+    const [p, q] = [pointAt(a), pointAt(b)];
+    const [x, y, z] = p.map((value, axis) => (value + q[axis]) / 2);
+    if (z < 1 || Math.hypot(x, y + 0.155, 0.6 * (z - 1.25)) > reach || Math.abs(y - lipLine(x)) > high) return undefined;
+    const key = a < b ? `${a},${b}` : `${b},${a}`;
+    let v = halves.get(key);
+    if (v === undefined) halves.set(key, (v = between(Math.min(a, b), Math.max(a, b), 0.5)));
+    return v;
+  };
+  for (const [a, b, c] of triangles.splice(0)) {
+    const middles = [half(a, b), half(b, c), half(c, a)];
+    const split = middles.filter((v) => v !== undefined).length;
+    if (split === 0) triangles.push([a, b, c]);
+    else if (split === 3) {
+      const [ab, bc, ca] = middles as number[];
+      triangles.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
+    } else {
+      // Turned so that the first edge is split, and with two, the last is not.
+      const turn = split === 1 ? middles.findIndex((v) => v !== undefined) : (middles.findIndex((v) => v === undefined) + 1) % 3;
+      const [p, q, r] = [0, 1, 2].map((e) => [a, b, c][(e + turn) % 3]);
+      const [pq, qr] = [0, 1].map((e) => middles[(e + turn) % 3]);
+      if (qr === undefined) triangles.push([p, pq!, r], [pq!, q, r]);
+      else triangles.push([p, pq!, r], [pq!, qr, r], [pq!, q, qr]);
+    }
+  }
+}
+
+/** Which of the lips each vertex along the slit is on; 0 at its two ends, which stay whole. */
+const lips = new Map<number, 1 | -1 | 0>();
+{
+  const above = (v: number) => positions[v * 3 + 1] - lipLine(positions[v * 3]);
+  const NUDGE = 0.0025;
+  for (let v = 0; v < positions.length / 3; v++) {
+    if (positions[v * 3 + 2] < 1.1 || Math.abs(positions[v * 3]) > LIP_HALF + 0.02 || Math.abs(above(v)) >= NUDGE) continue;
+    // None right on the line: that would leave slivers.
+    positions[v * 3 + 1] = lipLine(positions[v * 3]) + (above(v) < 0 ? -NUDGE : NUDGE);
+  }
+  /** How far along an edge the slit crosses it, if it does. */
+  const crossing = (a: number, b: number) => {
+    if (Math.min(positions[a * 3 + 2], positions[b * 3 + 2]) < 1.1 || above(a) * above(b) >= 0) return undefined;
+    const t = above(a) / (above(a) - above(b));
+    return Math.abs(positions[a * 3] * (1 - t) + positions[b * 3] * t) < LIP_HALF ? t : undefined;
+  };
+  const made = new Map<string, number>();
+  const ends = new Set<string>();
+  /** The vertex where the slit crosses an edge, one for either lip. */
+  const cut = (a: number, b: number, lip: 1 | -1, end: boolean) => {
+    // Always worked out from the same end, so that both sides of a seam in the texture get the same point.
+    const [from, to] = above(a) > 0 ? [a, b] : [b, a];
+    const key = `${from},${to},${lip}`;
+    let v = made.get(key);
+    if (v === undefined) made.set(key, (v = between(from, to, crossing(from, to)!)));
+    lips.set(v, lip);
+    if (end) ends.add(String(pointAt(v)));
+    return v;
+  };
+  for (const triangle of triangles.splice(0)) {
+    const crossed = triangle.map((a, e) => crossing(a, triangle[(e + 1) % 3]) !== undefined);
+    const number = crossed.filter(Boolean).length;
+    if (number === 0) triangles.push(triangle);
+    else if (number === 1) {
+      const turn = crossed.indexOf(true);
+      const [p, q, r] = [0, 1, 2].map((e) => triangle[(e + turn) % 3]);
+      const side = above(p) > 0 ? 1 : -1;
+      triangles.push([p, cut(p, q, side, true), r], [cut(p, q, side === 1 ? -1 : 1, true), q, r]);
+    } else {
+      // Turned so that the first corner is alone on its side.
+      const turn = (crossed.indexOf(false) + 2) % 3;
+      const [p, q, r] = [0, 1, 2].map((e) => triangle[(e + turn) % 3]);
+      const side = above(p) > 0 ? 1 : -1;
+      const other = side === 1 ? -1 : 1;
+      triangles.push([p, cut(p, q, side, false), cut(p, r, side, false)]);
+      triangles.push([cut(p, q, other, false), q, r], [cut(p, q, other, false), r, cut(p, r, other, false)]);
+    }
+  }
+  for (const v of lips.keys()) if (ends.has(String(pointAt(v)))) lips.set(v, 0);
+}
+
 const influences: Influence[][] = [];
 for (let v = 0; v < positions.length; v += 3) {
   const [x, y, z] = [positions[v], positions[v + 1], positions[v + 2]];
-  influences.push(skinBones(x, y, z, aheadOfCut(y, z) > 0.1 ? 0 : trunk(x, y, z)));
+  influences.push(skinBones(x, y, z, aheadOfCut(y, z) > 0.1 ? 0 : trunk(x, y, z), lips.get(v / 3)));
 }
+// The ends of the slit go halfway with the jaw, on both sides of it.
+for (const [v, lip] of lips) if (lip === 0) influences[v] = [['head', 0.5], ['jaw', 0.5]];
 for (const toe of [...toes(1), ...toes(-1)]) {
   append(toTriangles(toe.index), toe.positions, () => (toe.claw ? [...CLAW_UV, 1] : [0, 0, 0]));
   while (influences.length < positions.length / 3) influences.push([[toe.bone, 1]]);
 }
 
-const count = positions.length / 3;
-const joints = new Uint8Array(count * 4);
-const weights = new Float32Array(count * 4);
-influences.forEach((list, v) => {
-  const strongest = list.sort((a, b) => b[1] - a[1]).slice(0, 4);
-  const total = strongest.reduce((sum, [, weight]) => sum + weight, 0);
-  strongest.forEach(([name, weight], i) => {
-    joints[v * 4 + i] = BONE_NAMES.indexOf(name);
-    weights[v * 4 + i] = weight / total;
+// ---------------------------------------------------------------- inside the mouth
+
+/** What shows when it opens: the lining, the tongue and the front teeth. */
+const inside = { positions: [] as number[], colours: [] as number[], triangles: [] as Triangles, influences: [] as Influence[][] };
+const LINING = ['#b06a66', '#c4706f', '#b8595c', '#8f3a40', '#54191e', '#1c0507'].map((hex) => new THREE.Color(hex));
+const [TONGUE, IVORY] = ['#d9828a', '#f6eedb'].map((hex) => new THREE.Color(hex));
+function insidePoint([x, y, z]: Point, colour: THREE.Color, influence: Influence[]): number {
+  inside.positions.push(x, y, z);
+  inside.colours.push(colour.r, colour.g, colour.b);
+  inside.influences.push(influence);
+  return inside.positions.length / 3 - 1;
+}
+{
+  // A bag that starts just behind the lips and narrows towards the throat.
+  const ACROSS = 24;
+  const slit = [...lips.keys()].map(pointAt);
+  const rim = Array.from({ length: ACROSS + 1 }, (_, i): Point => {
+    const x = (LIP_HALF - 0.001) * -Math.cos((Math.PI * i) / ACROSS);
+    return [x, lipLine(x), Math.max(...slit.filter((point) => Math.abs(point[0] - x) < 0.008).map(([, , z]) => z)) - 0.006];
   });
-});
+  for (const side of [1, -1]) {
+    const rows = LINING.map((colour, k) => {
+      const t = k / (LINING.length - 1);
+      return rim.map(([x, y, z], i) => {
+        const open = Math.sin((Math.PI * i) / ACROSS);
+        const deep = k === 0 ? 0 : 0.05 + 0.95 * t;
+        const jaw = 0.5 - side * 0.5 * open * (1 - t ** 3);
+        // It reaches a little under the lips, so that there is no gap between them.
+        const high = 0.01 * (1 - t) + (side > 0 ? 0.055 : 0.03) * Math.sin(Math.PI * Math.min(1, 1.2 * deep));
+        const at: Point = [x * (1.07 + 0.1 * Math.sin(Math.PI * t) - 0.4 * t), y + side * open * high, z + (0.9 - z) * deep];
+        const nose = near(...at, LANDMARKS.nose, 0.08, 0.2);
+        return insidePoint(
+          at,
+          colour,
+          [['head', (1 - nose) * (1 - jaw)], ['nose', nose * (1 - jaw)], ['jaw', jaw]],
+        );
+      });
+    });
+    for (let k = 1; k < rows.length; k++) {
+      for (let i = 1; i < rim.length; i++) {
+        const [a, b, c, d] = [rows[k - 1][i - 1], rows[k - 1][i], rows[k][i - 1], rows[k][i]];
+        inside.triangles.push(...((side > 0 ? [[a, c, b], [b, c, d]] : [[a, b, c], [b, d, c]]) as Triangles));
+      }
+    }
+  }
+
+  const part = (shape: THREE.BufferGeometry, colour: THREE.Color, bone: BoneName) => {
+    const from = shape.getAttribute('position');
+    const first = inside.positions.length / 3;
+    for (let v = 0; v < from.count; v++) insidePoint([from.getX(v), from.getY(v), from.getZ(v)], colour, [[bone, 1]]);
+    inside.triangles.push(...toTriangles(shape.getIndex()!.array).map((t) => t.map((v) => v + first) as [number, number, number]));
+  };
+  const tongue = new THREE.SphereGeometry(1, 14, 10).scale(0.05, 0.028, 0.115).translate(TONGUE_ROOT[0], TONGUE_ROOT[1], TONGUE_ROOT[2] + 0.1);
+  part(tongue, TONGUE, 'tongue');
+  for (const side of [1, -1]) {
+    const tooth = (long: number) => new THREE.CapsuleGeometry(0.0135, long, 3, 8).scale(1, 1, 0.7);
+    part(tooth(0.09).translate(side * 0.0145, -0.14, 1.2), IVORY, 'head');
+    part(tooth(0.05).translate(side * 0.0125, -0.178, 1.178), IVORY, 'jaw');
+  }
+}
+
+/** The four bones that count most for each vertex, and how much. */
+function skinning(influences: Influence[][]) {
+  const joints = new Uint8Array(influences.length * 4);
+  const weights = new Float32Array(influences.length * 4);
+  influences.forEach((list, v) => {
+    const strongest = list.sort((a, b) => b[1] - a[1]).slice(0, 4);
+    const total = strongest.reduce((sum, [, weight]) => sum + weight, 0);
+    strongest.forEach(([name, weight], i) => {
+      joints[v * 4 + i] = BONE_NAMES.indexOf(name);
+      weights[v * 4 + i] = weight / total;
+    });
+  });
+  return { JOINTS_0: accessor(joints, 'VEC4', 4), WEIGHTS_0: accessor(weights, 'VEC4', 4) };
+}
 
 // ---------------------------------------------------------------- writing the file
 
@@ -553,25 +730,37 @@ function accessor(data: Float32Array | Uint8Array | Uint16Array, type: string, i
   accessors.push({ bufferView, componentType, count: data.length / items, type, ...extra });
   return accessors.length - 1;
 }
+const count = positions.length / 3;
 if (count > 65535) throw new Error('Too many vertices for a 16-bit index.');
-const range = (pick: (...values: number[]) => number) =>
+const range = (pick: (...values: number[]) => number, positions: number[]) =>
   [0, 1, 2].map((axis) => positions.reduce((best, value, i) => (i % 3 === axis ? pick(best, Math.fround(value)) : best), positions[axis]));
 const attributes = {
-  POSITION: accessor(new Float32Array(positions), 'VEC3', 3, { min: range(Math.min), max: range(Math.max) }),
+  POSITION: accessor(new Float32Array(positions), 'VEC3', 3, { min: range(Math.min, positions), max: range(Math.max, positions) }),
   TEXCOORD_0: accessor(new Float32Array(uvs), 'VEC2', 2),
   _TEXTURED: accessor(new Float32Array(textured), 'SCALAR', 1),
-  JOINTS_0: accessor(joints, 'VEC4', 4),
-  WEIGHTS_0: accessor(weights, 'VEC4', 4),
+  ...skinning(influences),
 };
 const indices = accessor(new Uint16Array(triangles.flat()), 'SCALAR', 1);
+const mouth = {
+  attributes: {
+    POSITION: accessor(new Float32Array(inside.positions), 'VEC3', 3, { min: range(Math.min, inside.positions), max: range(Math.max, inside.positions) }),
+    COLOR_0: accessor(new Float32Array(inside.colours), 'VEC3', 3),
+    ...skinning(inside.influences),
+  },
+  indices: accessor(new Uint16Array(inside.triangles.flat()), 'SCALAR', 1),
+  material: 1,
+};
 const picture = store(source.picture);
 const json = {
   asset: { version: '2.0', generator: 'cavia scripts/build-model.ts' },
   scene: 0,
-  scenes: [{ nodes: [0] }],
-  nodes: [{ mesh: 0, name: 'GuineaPig' }],
-  meshes: [{ primitives: [{ attributes, indices, material: 0 }] }],
-  materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 0.85 } }],
+  scenes: [{ nodes: [0, 1] }],
+  nodes: [{ mesh: 0, name: 'GuineaPig' }, { mesh: 1, name: 'Mouth' }],
+  meshes: [{ primitives: [{ attributes, indices, material: 0 }] }, { primitives: [mouth] }],
+  materials: [
+    { pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 0.85 } },
+    { pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.4 }, doubleSided: true },
+  ],
   textures: [{ source: 0 }],
   images: [{ mimeType: 'image/jpeg', bufferView: picture }],
   accessors,
@@ -585,4 +774,4 @@ const start = Buffer.alloc(20);
 const middle = Buffer.alloc(8);
 [size, 0x004e4942].forEach((value, i) => middle.writeUInt32LE(value, i * 4));
 writeFileSync(`${ASSETS}cavia.glb`, Buffer.concat([start, header, middle, ...chunks]));
-console.log(`cavia.glb: ${count} vertices, ${triangles.length} triangles, from ${range(Math.min)} to ${range(Math.max)}`);
+console.log(`cavia.glb: ${count} vertices, ${triangles.length} triangles, from ${range(Math.min, positions)} to ${range(Math.max, positions)}`);

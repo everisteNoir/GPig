@@ -115,8 +115,3 @@ export function createFur(mesh: THREE.SkinnedMesh, quality: FurQuality, coat: Co
   }
   return group;
 }
-
-export function disposeFur(group: THREE.Group): void {
-  for (const shell of group.children) ((shell as THREE.Mesh).material as THREE.Material).dispose();
-  group.removeFromParent();
-}

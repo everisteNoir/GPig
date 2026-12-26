@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Meal } from './behavior';
+import type { Spot } from './pen';
 
 /** A leaf of romaine: a pale rib with a crinkled blade, its tip at the origin. */
 function lettuce() {
@@ -33,6 +34,56 @@ function stalk(color: number) {
     object.add(one);
   }
   return { object, bite: (left: number) => object.scale.setScalar(0.15 + 0.85 * left) };
+}
+
+/** A tuft of grass that springs up out of the floor and gets shorter as it is eaten. */
+function createTuft(scene: THREE.Scene) {
+  const [points, colours, index]: number[][] = [[], [], []];
+  const [root, tip, colour] = [new THREE.Color(0x4a7a2c), new THREE.Color(0xa9d162), new THREE.Color()];
+  const BLADES = 34;
+  const ROWS = 5;
+  for (let i = 0; i < BLADES; i++) {
+    // Close together at the root, fanning out, no two of the same length.
+    const [turn, out] = [i * 2.4, 0.19 * Math.sqrt((i + 0.5) / BLADES)];
+    const tall = 0.62 + 0.3 * Math.abs(Math.sin(i * 7.7)) - 0.9 * out;
+    const lean = 0.1 + 1.1 * out + 0.08 * Math.sin(i * 3.1);
+    const first = points.length / 3;
+    for (let row = 0; row <= ROWS; row++) {
+      const t = row / ROWS;
+      const along = out + lean * t * t;
+      const half = 0.024 * (1 - t ** 1.6);
+      for (const side of [-1, 1]) {
+        points.push(Math.sin(turn) * along + Math.cos(turn) * half * side, tall * (t - 0.12 * t * t), Math.cos(turn) * along - Math.sin(turn) * half * side);
+        colour.copy(root).lerp(tip, 0.15 + 0.85 * t * (0.8 + 0.2 * Math.sin(i * 5.3)));
+        colours.push(colour.r, colour.g, colour.b);
+      }
+      const v = first + row * 2;
+      // Both ways round, as the back of a blade is lit like its front.
+      if (row < ROWS) index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2, v + 2, v + 1, v, v + 2, v + 3, v + 1);
+    }
+  }
+  const geometry = new THREE.BufferGeometry().setIndex(index);
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  // Lit from above, like the ground it stands on.
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(points.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  mesh.castShadow = true;
+  scene.add(mesh);
+  let [height, speed] = [0, 0];
+
+  return (dt: number, tuft?: Spot & { left: number }) => {
+    if (tuft) mesh.position.set(tuft.x, tuft.y ?? 0, tuft.z);
+    // It pops up on a spring, and shudders at every bite. What is left over sinks back in.
+    const steps = Math.ceil(dt * 240);
+    for (let i = 0; i < steps; i++) {
+      speed += (260 * ((tuft ? 0.08 + 0.92 * tuft.left : 0) * (tuft && tuft.left <= 0.001 ? 0 : 1) - height) - 11 * speed) * (dt / steps);
+      height = Math.max(0, height + speed * (dt / steps));
+    }
+    mesh.visible = height > 0.01;
+    mesh.scale.set(0.75 + 0.25 * Math.min(1, height), height, 0.75 + 0.25 * Math.min(1, height));
+    mesh.rotation.z = 0.02 * Math.max(-6, Math.min(6, speed));
+  };
 }
 
 const paint = (color: number, roughness = 0.7) => new THREE.MeshStandardMaterial({ color, roughness });
@@ -115,7 +166,9 @@ export function createFood(scene: THREE.Scene) {
     hand.add(object);
   }
 
-  return (meal: Meal | null, mouth: THREE.Vector3, heading: number) => {
+  const showTuft = createTuft(scene);
+  return (dt: number, meal: Meal | null, mouth: THREE.Vector3, heading: number) => {
+    showTuft(dt, meal?.tuft);
     for (const [kind, food] of Object.entries(foods)) {
       food.object.visible = meal?.kind === kind && meal.left > 0.001;
       if (food.object.visible && meal) food.bite(meal.left);

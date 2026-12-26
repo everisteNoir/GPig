@@ -8,30 +8,35 @@
   </head>
   <body>
     <main id="scene" aria-label="Two 3D guinea pigs. Stroke or tap one to pet it. Drag around them to look, scroll to zoom."></main>
+    <canvas id="viewfinder" class="photo-only" aria-hidden="true"></canvas>
     <div id="status" role="status">Waking up the guinea pigs…</div>
     <nav class="toolbar">
-      <select id="space" class="panel toggle" aria-label="Space" disabled></select>
-      <button id="snap" class="panel toggle" type="button" aria-label="Snap a lettuce leaf: they come running" disabled>Snap lettuce</button>
-      <button id="treat" class="panel toggle" type="button" aria-label="Offer a treat: a carrot or a strawberry" disabled>Treat</button>
-      <select id="who" class="panel toggle" aria-label="Who the food, the dances and the songs are for" disabled>
+      <select id="space" class="panel toggle play" aria-label="Space" disabled></select>
+      <button id="snap" class="panel toggle play" type="button" aria-label="Snap a lettuce leaf: they come running" disabled>Snap lettuce</button>
+      <button id="treat" class="panel toggle play" type="button" aria-label="Offer a treat: a carrot or a strawberry" disabled>Treat</button>
+      <select id="who" class="panel toggle play" aria-label="Who the food, the dances and the songs are for" disabled>
         <option value="both">For both</option>
         <option value="one">For one</option>
       </select>
-      <select id="meme" class="panel toggle" aria-label="Dance" disabled>
+      <select id="meme" class="panel toggle play" aria-label="Dance" disabled>
         <option value="">Dance…</option>
       </select>
-      <select id="song" class="panel toggle" aria-label="Sing" disabled>
+      <select id="song" class="panel toggle play" aria-label="Sing" disabled>
         <option value="">Sing…</option>
       </select>
+      <button id="photo-toggle" class="panel toggle play" type="button" aria-label="Take a photo: everything stands still" disabled>Photo</button>
       <button id="body-toggle" class="panel toggle" type="button" data-panel="body-shape" aria-controls="body-shape" aria-expanded="false" disabled>
         Body
       </button>
       <button id="appearance-toggle" class="panel toggle" type="button" data-panel="appearance" aria-controls="appearance" aria-expanded="false" disabled>
         Appearance
       </button>
-      <button id="settings-toggle" class="panel toggle" type="button" data-panel="settings" aria-controls="settings" aria-expanded="false" disabled>
+      <button id="settings-toggle" class="panel toggle play" type="button" data-panel="settings" aria-controls="settings" aria-expanded="false" disabled>
         Settings
       </button>
+      <button id="picture-toggle" class="panel toggle photo-only" type="button" data-panel="picture" aria-controls="picture" aria-expanded="false">Picture</button>
+      <button id="photo-take" class="panel toggle photo-only" type="button">Take photo</button>
+      <button id="photo-done" class="panel toggle photo-only" type="button">Done</button>
     </nav>
     <aside id="body-shape" class="panel drawer" aria-label="Body shape" hidden>
       <p>Touch a guinea pig to choose it.</p>
@@ -46,6 +51,7 @@
       <label>Hat <select id="hat"></select></label>
       <label>Glasses <select id="glasses"></select></label>
       <label>Extra <select id="extra"></select></label>
+      <label>Mouth <select id="mouth"></select></label>
       <label>Pattern <select id="pattern"></select></label>
       <div id="colors"></div>
       <label>
@@ -81,6 +87,27 @@
       <label>Squishy touch <input id="squish" type="checkbox" /></label>
       <output id="settings-message" aria-live="polite"></output>
     </aside>
+    <aside id="picture" class="panel drawer" aria-label="Picture" hidden>
+      <p>Tap a guinea pig to choose it. Drag to look from another side, scroll or pinch to come closer.</p>
+      <div id="poses"></div>
+      <div id="framing"></div>
+      <fieldset id="words" hidden>
+        <legend>Words</legend>
+        <input id="words-top" type="text" maxlength="80" aria-label="Text at the top" />
+        <input id="words-bottom" type="text" maxlength="80" aria-label="Text at the bottom" />
+        <label>Font <select id="font"></select></label>
+        <label>Size <input id="words-size" type="range" min="50" max="170" step="5" value="100" /></label>
+      </fieldset>
+    </aside>
+    <div id="flash" aria-hidden="true"></div>
+    <dialog id="photo" aria-label="Your photo">
+      <img id="photo-image" alt="The photo you have just taken" />
+      <div class="buttons">
+        <a id="photo-save" role="button">Save</a>
+        <button id="photo-share" type="button" hidden>Share</button>
+        <button id="photo-again" type="button">Try again</button>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -284,7 +284,7 @@ export const beach: Space = {
   name: 'Quiet beach',
   pen,
   mood: {
-    sky: 'linear-gradient(#8fb0dc calc(var(--horizon) - 58%), #c9bbdc calc(var(--horizon) - 34%), #f3c3cb calc(var(--horizon) - 15%), #ffdfc6 var(--horizon))',
+    sky: [['#8fb0dc', 58], ['#c9bbdc', 34], ['#f3c3cb', 15], ['#ffdfc6', 0]],
     haze: HAZE,
     fog: [9, 52],
     ambient: [0xfdf1f2, 0xe6cdb8, 2.15],

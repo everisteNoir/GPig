@@ -14,12 +14,14 @@ export interface Meal {
   left: number;
   /** Where it is held out while the animal is still on its way to it. */
   at?: Spot;
+  /** The tuft of grass it is eating from: where that grows, and how much of it still stands. */
+  tuft?: Spot & { left: number };
 }
 
 export const BEHAVIORS = [
   'wander', 'run', 'look', 'sniff', 'rear', 'stretch', 'scratch', 'shake', 'shuffle',
   'groom', 'wash', 'popcorn', 'relax', 'sleep', 'wake',
-  'graze', 'hay', 'drink', 'hide', 'warm', 'freeze', 'strut', 'flop', 'perk', 'come', 'greet', 'envy', 'fight',
+  'graze', 'tuft', 'hay', 'drink', 'hide', 'warm', 'freeze', 'strut', 'flop', 'perk', 'come', 'greet', 'envy', 'fight',
   'uia', 'chipi', 'happy', 'huh', 'sad', 'bop', 'flip', 'chill',
   'birthday', 'jingle', 'twinkle', 'jacques', 'joy',
 ] as const;
@@ -81,6 +83,12 @@ interface Leap {
 /** `lunge` is how far it throws itself forward from where it stands. */
 export type Frame = Partial<Pose> & { blink?: number; lunge?: number };
 
+/**
+ * A tuft of grass that comes up out of nowhere: how long it is sniffed at first, how many bites it
+ * takes, how many seconds each, and how far from its middle the animal reaches it.
+ */
+const TUFT = { sniff: 0.7, bites: 6, bite: 1.35, reach: 1.42 };
+
 /** Seconds between one dance of its own accord and the next, whichever it is. */
 const MEME_REST = 150;
 
@@ -89,6 +97,7 @@ const CHOICES: { name: Behavior; weight: number; rest: number; length: [number, 
   { name: 'wander', weight: 4, rest: 4.5, length: [0.3, 0.6] },
   { name: 'run', weight: 3, rest: 14, length: [7, 14] },
   { name: 'graze', weight: 2.5, rest: 8, length: [5.2, 10.4] },
+  { name: 'tuft', weight: 1.6, rest: 45, length: [TUFT.sniff + TUFT.bites * TUFT.bite + 0.6, TUFT.sniff + TUFT.bites * TUFT.bite + 0.6] },
   { name: 'hay', weight: 1.6, rest: 25, length: [5.2, 10.4] },
   { name: 'drink', weight: 1, rest: 35, length: [3, 4.5] },
   { name: 'hide', weight: 1, rest: 35, length: [4, 7] },
@@ -170,7 +179,13 @@ const GRUDGE = 0.7;
 const FED: string[] = ['perk', 'come', 'eat'];
 /** How often it goes up on the platforms when it goes for a wander. */
 const UPSTAIRS = 0.35;
+/** It lies down and then yawns before it goes to sleep: when that is over, and how long it takes to drop off. */
+const YAWNED = 2.5;
+const DROP_OFF = 1.5;
 const LYING: string[] = ['sleep', 'relax', 'flop', 'warm'];
+
+/** How far its eyes are shut once it has yawned, by how deep it sleeps. */
+const drowsy = (asleep: number) => 0.55 + 0.45 * asleep;
 
 const wave = (t: number, perSecond: number) => Math.sin(t * perSecond * Math.PI * 2);
 /** The shortest way round from one direction to another, in radians. */
@@ -178,8 +193,40 @@ const angle = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math
 /** Rises from 0 to 1 and back again between `from` and `to`. */
 const bump = (t: number, from: number, to: number) => (t > from && t < to ? Math.sin((Math.PI * (t - from)) / (to - from)) : 0);
 
+/**
+ * A yawn, `t` seconds after it began. The timing is read off film: the jaw drops, the eyes close
+ * and the head goes back, it stays wide open for a moment, snaps shut, and there is a smack of the lips.
+ */
+export function yawn(t: number): Frame {
+  const over = 1 - smoothstep(1.4, 1.62, t);
+  const back = smoothstep(0.45, 1.1, t) * (1 - smoothstep(1.4, 1.8, t));
+  return {
+    gape: (0.25 * smoothstep(0, 0.45, t) + 0.7 * smoothstep(0.35, 0.95, t) + 0.05 * smoothstep(0.95, 1.4, t)) * over,
+    tongue: 0.25 * bump(t, 0.8, 1.6),
+    chew: 0.9 * bump(t, 1.75, 2.05),
+    headPitch: -0.62 * back,
+    stretch: 0.25 * back,
+    breath: 0.8 * bump(t, 0.2, 1.9),
+    earLeft: 0.35 * back,
+    earRight: 0.35 * back,
+    blink: smoothstep(0.55, 0.85, t) * (1 - 0.45 * smoothstep(1.6, 1.9, t)),
+  };
+}
+
 /** How much of its stalk is left `t` seconds into feeding. */
 const stalkLeft = (t: number) => ((t % STALK) < 0.5 ? 0 : 1 - smoothstep(0.7, STALK - 0.1, t % STALK));
+
+/** Eating a tuft of grass, `t` seconds in: which bite it is, and how far it has got with that. */
+const nibbling = (t: number) => {
+  const all = Math.max(0, t - TUFT.sniff) / TUFT.bite;
+  const bite = Math.min(TUFT.bites - 1, Math.floor(all));
+  return { bite, f: Math.min(1, all - bite) };
+};
+/** How much of the tuft still stands. */
+const tuftLeft = (t: number) => {
+  const { bite, f } = nibbling(t);
+  return 1 - (bite + smoothstep(0.2, 0.28, f)) / TUFT.bites;
+};
 
 /** The narrowest gap between two bodies: how wide it is, and which way it points from `b` to `a`. */
 export function gapBetween(a: Stand, b: Stand): { wide: number; x: number; z: number } {
@@ -213,6 +260,18 @@ const MOVES: Record<Behavior, (action: Action) => Frame> = {
     const down = 1 - 0.45 * chewing;
     return { rear: -0.2 * down, stand: 0.25, headPitch: 0.34 * down, chew: chewing * wave(t, 5), nose: 0.4 * wave(t, 6), blink: 0.15 };
   },
+  // Bites off a mouthful, tugs it loose, and chews it with its head up, again and again.
+  tuft({ t }) {
+    const { f } = nibbling(t);
+    const begun = smoothstep(TUFT.sniff - 0.3, TUFT.sniff, t);
+    const chewing = begun * smoothstep(0.26, 0.42, f) * (1 - smoothstep(0.88, 1, f));
+    const down = 1 - 0.6 * chewing;
+    const tug = begun * bump(f, 0.14, 0.34);
+    return {
+      rear: -0.2 * down, stand: 0.25, headPitch: (0.12 + 0.2 * (1 - tuftLeft(t))) * down - 0.12 * tug, headRoll: 0.12 * tug,
+      gape: begun * 0.3 * bump(f, 0, 0.2), chew: chewing * wave(t, 4.6), nose: (1 - begun) * wave(t, 7), blink: 0.15 + 0.2 * chewing,
+    };
+  },
   hay({ t }) {
     const chewing = smoothstep(0.4, 0.7, t % STALK) * (1 - smoothstep(STALK - 0.4, STALK, t % STALK));
     return { stretch: 0.5 * (1 - chewing), stand: 0.3, headPitch: 0.12 - 0.12 * chewing, headYaw: 0.1 * wave(t, 1 / STALK / 2), chew: chewing * wave(t, 5), blink: 0.15 };
@@ -244,7 +303,7 @@ const MOVES: Record<Behavior, (action: Action) => Frame> = {
     pawLift: 0.2 + 0.15 * wave(t, 1.2),
     pawLiftRight: 0.2 - 0.15 * wave(t, 1.2),
   }),
-  // A long reach and a yawn.
+  // A long reach and a small yawn.
   stretch({ t, length }) {
     const reach = bump(t, 0.1, length - 0.1);
     return {
@@ -253,7 +312,7 @@ const MOVES: Record<Behavior, (action: Action) => Frame> = {
       stand: 0.9 * reach,
       squash: 0.5 * reach,
       headPitch: -0.32 * reach,
-      chew: bump(t, length * 0.25, length * 0.75),
+      gape: 0.55 * bump(t, length * 0.25, length * 0.75),
       earLeft: 0.2 * reach,
       earRight: 0.2 * reach,
       blink: 0.8 * reach,
@@ -330,22 +389,36 @@ const MOVES: Record<Behavior, (action: Action) => Frame> = {
   },
   // Melts into a flat loaf.
   relax: () => ({ stand: -0.35, squash: 0.5, stretch: 0.35, headPitch: 0.1, earLeft: 0.15, earRight: 0.15, blink: 0.6 }),
-  sleep: () => ({ stand: -0.45, squash: 0.55, stretch: 0.45, headPitch: 0.22, headRoll: 0.1, earLeft: 0.25, earRight: 0.25, blink: 1 }),
+  sleep({ t }) {
+    const [first, asleep] = [yawn(t - 0.5), smoothstep(YAWNED, YAWNED + DROP_OFF, t)];
+    return {
+      ...first,
+      stand: -0.45,
+      squash: 0.55,
+      stretch: 0.45 + first.stretch!,
+      headPitch: 0.22 * asleep + first.headPitch!,
+      headRoll: 0.1 * asleep,
+      earLeft: 0.25 + first.earLeft!,
+      earRight: 0.25 + first.earRight!,
+      blink: t < YAWNED ? Math.max(first.blink!, 0.35) : drowsy(asleep),
+    };
+  },
   // Opens its eyes, stretches, then shakes itself. Starts from the sleeping pose.
   wake({ t, size }) {
-    const asleep = size * (1 - smoothstep(0, 0.9, t));
+    const down = 1 - smoothstep(0, 0.9, t);
+    const asleep = size * down;
     const stretch = bump(t, 0.3, 1.6);
     const shake = bump(t, 1.4, 2.3);
     return {
       headPitch: 0.22 * asleep - 0.16 * stretch,
       headRoll: 0.1 * asleep + 0.14 * shake * wave(t, 6),
-      squash: 0.55 * asleep - 0.4 * stretch,
-      stand: -0.45 * asleep + 0.8 * stretch,
-      stretch: 0.45 * asleep + 0.6 * stretch,
-      earLeft: 0.25 * asleep - 0.25 * stretch,
-      earRight: 0.25 * asleep - 0.25 * stretch,
+      squash: 0.55 * down - 0.4 * stretch,
+      stand: -0.45 * down + 0.8 * stretch,
+      stretch: 0.45 * down + 0.6 * stretch,
+      earLeft: 0.25 * down - 0.25 * stretch,
+      earRight: 0.25 * down - 0.25 * stretch,
       wiggle: 0.09 * shake * wave(t, 6),
-      blink: asleep,
+      blink: down * drowsy(size),
     };
   },
 };
@@ -415,6 +488,10 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
   let tip = 0;
   /** The lettuce it has heard being snapped: where that is held, and where to stand to eat it. */
   let leaf: { at: Spot; stand: Spot; facing: number } | null = null;
+  /** Just out of the house or off a ramp, and still close to it: it is let walk on until it is clear of that. */
+  let leaving = false;
+  /** The grass that has come up for it. */
+  let tuft: (Spot & { left: number }) | null = null;
   /** Where somebody else is about to be fed, and it is not. */
   let grudge: Stand | null = null;
   /** The side it is to take in a fight that somebody is asking for. */
@@ -485,6 +562,21 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     return null;
   }
 
+  /** Somewhere near by for a tuft of grass, and where to stand to eat it: straight on, with room for both. */
+  function sprout(): Stand | null {
+    const lapping = mates.some(({ seen }) => seen.doing === 'run');
+    for (let tries = 0; tries < 12; tries++) {
+      const heading = place.heading + between(-1, 1) * (0.4 + tries * 0.25);
+      const away = between(0.8, 3);
+      const [stand, grass] = [away, away + TUFT.reach].map((far) => ({ x: place.x + Math.sin(heading) * far, z: place.z + Math.cos(heading) * far }));
+      const room = [stand, grass].every((spot) => Math.hypot(pen.freeSpot(spot).x - spot.x, pen.freeSpot(spot).z - spot.z) < 0.02 && !taken(spot) && !(lapping && onTrack(spot)));
+      if (!room) continue;
+      tuft = { ...grass, left: 1 };
+      return { ...stand, heading };
+    }
+    return null;
+  }
+
   function start(name: Action['name'], size = between(0.65, 1), to?: Spot & Partial<Stand> & { via?: Spot }) {
     const choice = CHOICES.find((entry) => entry.name === name);
     let length = choice ? between(...choice.length) : 2.4;
@@ -504,6 +596,11 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         to = pen.freeSpot({ x: Math.sin(way) * far, z: Math.cos(way) * far });
         if (!taken(to, 2.8) && !(lapping && onTrack(to)) && !(landing && Math.hypot(to.x - landing.x, to.z - landing.z) < 3)) break;
       }
+    }
+    if (name === 'tuft') {
+      const stand = sprout();
+      if (!stand) return start('look');
+      to = stand;
     }
     if (name === 'greet' || name === 'fight') to ??= toGreet() ?? undefined;
     if (name === 'fight') {
@@ -536,12 +633,16 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
   }
 
   function wake() {
-    if (action?.name === 'sleep') start('wake', smoothstep(0, 1.5, action.t));
+    if (action?.name !== 'sleep' || stopping) return;
+    // Still yawning, it only has to shut its mouth.
+    if (action.t < YAWNED) stopping = true;
+    else start('wake', smoothstep(YAWNED, YAWNED + DROP_OFF, action.t));
   }
 
   /** Some things can only be done in the spaces that have what it takes. */
   const possible = (name: Behavior) => {
     if (name === 'graze') return pen.grass && !place.y;
+    if (name === 'tuft') return !place.y;
     if (name === 'greet') return toGreet() !== null;
     // Nobody runs into somebody who is having a rest on the track.
     if (name === 'run') return pen.levelOf(place) % 1 === 0 && !mates.some(({ seen }) => seen.doing !== 'run' && !seen.moving && onTrack(seen.place));
@@ -642,7 +743,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     move(to: Pen) {
       pen = to;
       Object.assign(place, { y: 0 }, startAt(pen));
-      [leaf, offered, grudge, leap, planned] = [null, null, null, null, null];
+      [leaf, offered, grudge, leap, planned, tuft, leaving] = [null, null, null, null, null, null, false];
       [gait, running, bend, tip, tilt, height, climbing, wait] = [0, 0, 0, 0, 0, 0, 0, 1.5];
       end();
     },
@@ -753,11 +854,17 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         const { name, t, length } = action;
         frame = MOVES[name as Behavior]({ ...action, t: Math.max(0, t) });
         // Sleep sinks in slowly and hands over to waking; jumps and waking start and end by themselves.
-        if (name === 'sleep') weight = asleep = smoothstep(0, 1.5, t);
+        if (name === 'sleep') [weight, asleep] = [smoothstep(0, 0.8, t), smoothstep(YAWNED, YAWNED + DROP_OFF, t)];
         else if (name === 'wake' || name === 'popcorn' || name === 'uia' || name === 'flip') weight = 1;
         // A fright takes no time at all.
         else weight = smoothstep(0, name === 'freeze' ? 0.16 : 0.5, t) * smoothstep(0, 0.5, length - t);
         if (name === 'wake') asleep = action.size * (1 - smoothstep(0, 0.9, t));
+        if (name === 'tuft' && tuft && !stopping) {
+          tuft.left = tuftLeft(t);
+          const { f } = nibbling(t);
+          // What it has bitten off hangs out of its mouth, until that is gone too.
+          meal = { kind: 'grass', reach: 1, left: tuft.left < 1 && f > 0.24 ? 0.7 * (1 - smoothstep(0.3, 0.85, f)) : 0, tuft: { ...tuft } };
+        }
         if (name === 'graze' || name === 'hay') meal = { kind: name === 'hay' ? 'hay' : 'grass', reach: 1, left: arrived ? stalkLeft(t) * level : 0 };
       }
       weight *= level;
@@ -803,8 +910,8 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
             want.walk = last ? Math.min(1, 0.25 + 2 * away) : 1;
             if (off > 0.6) want.along = 0.15;
           }
-          // Nor does it step out right in front of somebody who comes running past.
-          const passing = action.name !== 'come' && action.name !== 'run' && gait + running < 0.05 && mates.some(({ seen }) => seen.moving && seen.doing === 'run' && Math.hypot(seen.place.x - place.x, seen.place.z - place.z) < 3.5);
+          // Nor does it step out right in front of somebody who comes running past. It does not wait for long, as that one may be waiting for it.
+          const passing = action.name !== 'come' && action.name !== 'run' && gait + running < 0.05 && mates.some(({ seen }) => seen.moving && seen.doing === 'run' && Math.hypot(seen.place.x - place.x, seen.place.z - place.z) < (trek.since < 1.5 ? 3.5 : 2.2));
           if (held || passing) [want.walk, want.run, aim] = [0, 0, null];
           // At a ramp it does not go back to where it should have lined up.
           const [after] = action.path.slice(1);
@@ -869,13 +976,15 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       for (const { seen } of mates) {
         const { wide, x, z } = gapBetween(place, seen.place);
         if (wide >= BODY || (!going && seen.moving)) continue;
-        const push = Math.min(BODY - wide, (going ? 1 + 1.7 * speed : 0.6) * dt) * (seen.moving === going ? 0.5 : 1);
+        // It is a gentle shove, but as it turns round on the spot its rump comes in faster than that.
+        const push = Math.max(Math.min(BODY - wide, (going ? 1 + 1.7 * speed : 0.6) * dt) * (seen.moving === going ? 0.5 : 1), Math.min(BODY - 0.3 - wide, 4 * dt));
         place.x += x * push;
         place.z += z * push;
         dodging = true;
       }
       const goal = action?.path.at(-1);
       const indoors = pen.inHouse(place) || (goal && pen.inHouse(goal) && Math.hypot(goal.x - place.x, goal.z - place.z) < 4);
+      if (storey > 0 || indoors) leaving = true;
       if (storey > 0 || path[0]?.ramp !== undefined) {
         const safe = pen.footing(place, path[0]?.ramp);
         // Down on the ground it lines up with the ramp, unless somebody is in the way.
@@ -885,9 +994,13 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       } else if (!indoors) {
         const free = pen.freeSpot(place, pen.walls);
         // It may brush past things in a bend, but never goes further into them than `TIGHT`.
-        const ease = Math.max(dodging && !leap ? 1 - Math.exp(-16 * dt) : 0, 1 - TIGHT / Math.max(TIGHT, Math.hypot(free.x - place.x, free.z - place.z)));
-        place.x += (free.x - place.x) * ease;
-        place.z += (free.z - place.z) * ease;
+        const far = Math.hypot(free.x - place.x, free.z - place.z);
+        const ease = Math.max(dodging && !leap ? 1 - Math.exp(-16 * dt) : 0, 1 - TIGHT / Math.max(TIGHT, far));
+        leaving &&= far > TIGHT;
+        if (!leaving) {
+          place.x += (free.x - place.x) * ease;
+          place.z += (free.z - place.z) * ease;
+        }
       }
       place.y = pen.floorAt(place);
       // The slope under it, from its hind feet to its front feet.

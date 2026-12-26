@@ -1,4 +1,4 @@
-All three recordings are from Freesound and in the public domain (CC0 1.0,
+All four recordings are from Freesound and in the public domain (CC0 1.0,
 https://creativecommons.org/publicdomain/zero/1.0/). They were cut from the
 site's MP3 previews, with low rumble filtered out and the volume evened.
 
@@ -14,3 +14,8 @@ crunch.wav  "Guinea pig eating cucumber.wav" by Karola3206
             https://freesound.org/people/Karola3206/sounds/460092/
             twelve bites between 50.03 and 50.89 s, 32.40 and 33.28 s, and
             23.73 and 24.67 s, with the background noise taken out
+
+grass.wav   "Guinea pig.wav" by BeeProductive
+            https://freesound.org/people/BeeProductive/sounds/430055/
+            four times grass being torn, between 10.82 and 13.26 s, and nine
+            bites between 22.66 and 29.21 s, with the background noise taken out

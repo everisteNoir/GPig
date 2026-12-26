@@ -7,7 +7,7 @@ Two small interactive 3D guinea pigs that live together on a web page, in a gard
 ```bash
 npm install
 npm run dev      # development server
-npm test         # model, rig, body shape, coat, outfit, petting, soft body, springs, pen, behaviour, herd, sound and quality tests
+npm test         # model, rig, body shape, coat, outfit, petting, soft body, springs, pen, behaviour, herd, photo, sound and quality tests
 npm run build    # type-check and build into dist/
 npm run preview  # serve the production build
 npm run build:model  # rebuild the 3D model (only after changing its shape; about 35 s)
@@ -27,7 +27,9 @@ The list in the toolbar takes it to another space. The **Garden** has a house, h
 
 They look for each other's company: they touch noses, lie down side by side and run laps after one another. Every so often saying hello goes wrong, and there is a short cartoon squabble with a cloud of dust, stars and all the noises that belong to it. Nobody gets hurt, they make up straight away, and a hand on one of them ends it.
 
-Left alone each gets on with its day. It walks about and runs laps, jumping whatever lies in the way, and uses what the space has to offer: it grazes, eats hay, drinks from the bottle, warms itself, and hides or sleeps in its house. In between it looks around, sniffs, freezes, sits up on its haunches, stretches, scratches, grooms, washes, struts, popcorns and lies flat out with its hind legs kicked back. Resting, it spreads out and its coat covers most of its feet; moving, its body draws out long and slim.
+Now and then a tuft of grass sprouts out of nowhere. Whoever is there sniffs at it and nibbles it down, bite by bite, until nothing is left.
+
+Left alone each gets on with its day. It walks about and runs laps, jumping whatever lies in the way, and uses what the space has to offer: it grazes, eats hay, drinks from the bottle, warms itself, and hides or sleeps in its house. In between it looks around, sniffs, freezes, sits up on its haunches, stretches, scratches, grooms, washes, struts, popcorns and lies flat out with its hind legs kicked back. Before it goes to sleep it always yawns, the way real ones do: the mouth opens tall and narrow, with the long front teeth and the pink tongue. Resting, it spreads out and its coat covers most of its feet; moving, its body draws out long and slim.
 
 | Touch | Reaction |
 |---|---|
@@ -41,7 +43,9 @@ The back and belly give under your hand and spring back, and the hairs under it 
 
 **Body** opens sliders for body fullness, body length, belly, width, height, cheeks and neck, with reset. 50% is the default guinea pig.
 
-**Appearance** has things to wear: hats (from a Santa hat to a fried egg and a flashing alarm light), a hooded hamster cape, silly glasses, a scarf, a donut ring and angel wings. It also has the coat editor: patterns, colours, fur length and density, your own image (PNG, JPEG or WebP up to 10 MB), a random coat and reset.
+**Photo** stops the time to take a picture. They hold one of 24 poses, from a head tilt to a superhero and playing dead; three of them take both. You can look from any side and come much closer than usual. **Picture** has the poses, who is in the picture, the face or the whole body, the space or a studio wall in any colour, the shape (1:1, 4:5 or 3:2, with a dashed circle where a round profile picture is cut), and the style: plain, a polaroid or a meme, with your own words in one of seven fonts and any size. **Take photo** makes a JPEG of 1600 pixels to save or share, and **Done** lets them go on with what they were doing.
+
+**Appearance** has things to wear: hats (from a Santa hat, a crown and a graduation cap to a fried egg and a flashing alarm light), glasses (scholarly, round, cat-eye, pixelated and more), a hooded hamster cape, a scarf, a tie, a bow, a gold chain, pearls, a donut ring and angel wings, and a rose, a lollipop or a straw for the mouth. It also has the coat editor: patterns, colours, fur length and density, your own image (PNG, JPEG or WebP up to 10 MB), a random coat and reset.
 
 **Settings** has the sound, the picture quality and squishy touch. Automatic quality starts at Medium and steps down when the page runs slowly. The guinea pig whistles for food, munches it, purrs when stroked and squeaks when it jumps, all in the voices of real guinea pigs; browsers keep it silent until your first click or tap.
 
@@ -56,6 +60,7 @@ Add `?debug` to the address for rig sliders, a frame counter and the name of the
 - `src/character/breeds.ts` says what makes one guinea pig different from the other. Both are made from the same model: the silly face is one more reshaping in `bodyShape.ts`, so a second animal needs no second download.
 - `src/pet.ts` ties together everything that belongs to one guinea pig.
 - `src/character/rig.ts` builds the skeleton, refits it when the shape changes, and bends each leg so that its paw stays where it is put. It also holds the timing of a running bound, read off slow-motion film.
+- The mouth is cut into the model by the script, along the line of the lips, with a throat, teeth and a tongue behind it. Closed, both edges are in the same place; the jaw is a bone.
 - `src/character/eyes.ts` paints the eyes and eyelids in the coat shader, with a glint that always faces the viewer, so they look alive on every coat.
 - `src/character/softBody.ts` presses a few damped springs into the surface; the vertex shader spreads each dent smoothly over the torso, keeping the face and feet firm. The fat on belly, rump and jowls hangs on springs of its own that follow the bones. It also lets the flanks sag over the feet at rest.
 - `src/character/fur.ts` draws shell fur; `whiskers.ts` adds whiskers.
@@ -64,6 +69,7 @@ Add `?debug` to the address for rig sliders, a frame counter and the name of the
 - `src/character/accessories.ts` models what it can wear, and `outfit.ts` puts it on: loose parts hang on springs. The cape is the body's own surface drawn once more, further out, so it stretches and moves with it.
 - `src/interaction/` handles petting: `regions.ts` names body parts by their place on the original model, `petting.ts` tells a stroke from a camera drag, and `reactions.ts` turns touches into poses.
 - `src/behavior/` decides what it does next, matches its steps to its speed, and draws the food. `pen.ts` takes the layout of a space and finds the way round everything in it and up its ramps. `herd.ts` is for what they do together, `memes.ts` has the dances, `songs.ts` the songs and `fight.ts` the squabble, which `src/scene/brawl.ts` hides in flat dust.
+- `src/photo/` takes the pictures. `postures.ts` lists the poses; `arrange.ts` finds the places for them and compares the two bodies, so that they touch but never run into each other, however fat they are; `print.ts` lays out the picture and draws what goes round it, for the viewfinder and for the finished picture alike; `photoMode.ts` ties it together. The sky is the page's background, so `src/scene/sky.ts` can also paint it into a picture.
 - `src/spaces/` has one file for each space, with its layout, its light and haze, and what it is built of: mostly a single painted mesh. `build.ts` holds the shared tools. To add a space, write another file like `beach.ts` and list it in `index.ts`; the tests then check that the guinea pig can live there.
 - `src/sound/` works out which sounds its movements make (`cues.ts`) and plays them with Web Audio (`sounds.ts`): recordings for its voice and its chewing, synthesised noise for its steps, its sniffing and the snap of the lettuce. `tunes.ts` has the notes for the dances and the squabble. For the songs, `whistle.ts` bends a recorded wheek, which slides up all the time, so that it stays on the note.
 - `src/scene/quality.ts` defines the quality levels and the automatic step down.
@@ -77,16 +83,18 @@ Add `?debug` to the address for rig sliders, a frame counter and the name of the
 
 The head and colour texture come from a guinea pig model by [Mint](https://mint.gg/free-3d-models/guinea-pig), CC0 1.0. See `src/assets/guinea-pig/LICENSE.txt`.
 
-The sounds are cut from three recordings on Freesound, all CC0 1.0: the wheeks from [Close Hungry Guinea Pig](https://freesound.org/people/craigsmith/sounds/479607/) by craigsmith, the purr from [Purring Guinea Pig](https://freesound.org/people/Breviceps/sounds/583077/) by Breviceps and the chewing from [Guinea pig eating cucumber](https://freesound.org/people/Karola3206/sounds/460092/) by Karola3206. See `src/assets/sounds/LICENSE.txt`.
+The sounds are cut from four recordings on Freesound, all CC0 1.0: the wheeks from [Close Hungry Guinea Pig](https://freesound.org/people/craigsmith/sounds/479607/) by craigsmith, the purr from [Purring Guinea Pig](https://freesound.org/people/Breviceps/sounds/583077/) by Breviceps, the chewing from [Guinea pig eating cucumber](https://freesound.org/people/Karola3206/sounds/460092/) by Karola3206, and the tearing and chewing of grass from [Guinea pig](https://freesound.org/people/BeeProductive/sounds/430055/) by BeeProductive. See `src/assets/sounds/LICENSE.txt`.
+
+The fonts for the words in a picture are Mali, Patrick Hand, Caveat, Pacifico, Anton, Bangers and Press Start 2P from [Google Fonts](https://fonts.google.com), under the SIL Open Font License 1.1. They are served with the site, and the browser fetches one only when it is used. See `src/assets/fonts/LICENSE.txt`.
 
 ## Known limitations
 
-- The mouth is closed geometry: it chews, but does not open.
 - When washing, the front paws do not reach the face.
 - The feet are rigid: the toes do not bend as it pushes off.
 - The dent is gentle and hard to see on a black coat, except at the outline.
 - A pinch that starts with a finger on the guinea pig pets it instead of zooming.
 - Touch input has been checked with simulated pointer events, not on a touch screen.
+- Caveat and Press Start 2P lack some Vietnamese letters, which then come from a font of the device.
 - An uploaded image is projected from three sides, so it blurs where two projections meet and looks mirrored across the body.
 - Two guinea pigs in view cost more than one. On an Intel Core i5-8265U (UHD 620) at 1280×960 pixels, the graphics chip needed about 20 ms per frame on Medium instead of 15, and 33 instead of 22 on High.
 - With a single guinea pig on the same computer at 1920×950, the default coat ran at 23 fps on High, 40 on Medium, 54 on Low and 59 on Lowest. In an 890×576 window High ran at 37 fps and Medium at 60. Medium draws at one pixel per CSS pixel, so it looks a little softer than High on a scaled display. While a body slider is being dragged the rate drops, because the mesh is rebuilt on the CPU.
