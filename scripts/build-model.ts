@@ -64,7 +64,13 @@ function placeHead(x: number, y: number, z: number): Point {
   const cheek = 0.084 * near(ax, y, z, SOURCE_CHEEK, 0.05, 0.34);
   // Its nape is a hump; the back runs on level from here.
   const nape = 0.1 * smoothstep(0.1, 0.75, y) * (1 - smoothstep(0, 0.4, z));
-  return [x * (1 + cheek) + dx, y + dy - nape, z + dz + HEAD_FORWARD];
+  return tuckLip(x * (1 + cheek) + dx, y + dy - nape, z + dz + HEAD_FORWARD);
+}
+
+/** The download pouts. A guinea pig's lower lip is small, and hidden behind the upper one. */
+function tuckLip(x: number, y: number, z: number): Point {
+  const lip = smoothstep(-0.146, -0.156, y) * near(x, y, z, [0, -0.165, 1.29], 0.07, 0.17);
+  return [x, y + 0.012 * lip, z - 0.06 * lip];
 }
 
 /** Above 0 is head, below is body: behind the ears at the top, under the chin at the bottom. */

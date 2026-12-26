@@ -2,8 +2,11 @@ import crunchUrl from '../assets/sounds/crunch.wav?url';
 import purrUrl from '../assets/sounds/purr.wav?url';
 import wheekUrl from '../assets/sounds/wheek.wav?url';
 import type { Show } from '../behavior/fight';
+import { MEMES } from '../behavior/memes';
+import { isSong } from '../behavior/songs';
 import type { Cue, Sound } from './cues';
 import { TUNES, type Note } from './tunes';
+import { sung } from './whistle';
 
 /** Where each clip lies in its recording: when it starts and how long it is, in seconds. */
 type Clip = [start: number, length: number];
@@ -72,11 +75,21 @@ async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffe
     source.connect(new BiquadFilterNode(context, { type, frequency })).connect(gain).connect(band);
     source.start(start, 0.1, length);
   }
-  const notes: Record<Note['sound'], (band: AudioNode, pitch: number, volume: number, start: number) => void> = {
+  const notes: Record<Note['sound'], (band: AudioNode, pitch: number, volume: number, start: number, length?: number) => void> = {
     sing(band, pitch, volume, start) {
       const source = new AudioBufferSourceNode(context, { buffer: wheek, playbackRate: 2 ** (pitch / 12) });
       source.connect(new GainNode(context, { gain: 0.45 * volume })).connect(band);
       source.start(start, ...SQUEAKS[0]);
+    },
+    wheek(band, pitch, volume, start, wished = 0.4) {
+      const { from, length, rates, gains } = sung(pitch, wished);
+      const source = new AudioBufferSourceNode(context, { buffer: wheek });
+      const gain = new GainNode(context, { gain: 0 });
+      source.playbackRate.setValueCurveAtTime(rates, start, length);
+      gain.gain.setValueCurveAtTime(gains.map((value) => value * volume), start, length);
+      source.connect(gain).connect(band);
+      source.start(start, from);
+      source.stop(start + length);
     },
     kick: (band, _, volume, start) => tone(band, 'sine', [130, 45], 0.5 * volume, start, 0.16),
     hat: (band, _, volume, start) => hiss(band, 'highpass', 7000, 0.12 * volume, start, 0.05),
@@ -107,11 +120,30 @@ async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffe
       source.stop(start + 0.6);
     },
     boom: (band, _, volume, start) => tone(band, 'sine', [95, 36], 0.8 * volume, start, 1.3),
-    horn(band, pitch, volume, start) {
-      const dull = new BiquadFilterNode(context, { type: 'lowpass', frequency: 1100 });
-      dull.connect(band);
-      const frequency = 220 * 2 ** (pitch / 12);
-      tone(dull, 'sawtooth', [frequency, frequency], 0.16 * volume, start, 0.9);
+    // Bowed: it swells, and trembles more and more.
+    violin(band, pitch, volume, start) {
+      const [length, frequency] = [0.95, 587 * 2 ** (pitch / 12)];
+      const gain = new GainNode(context, { gain: 0 });
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(0.13 * volume, start + 0.14);
+      gain.gain.linearRampToValueAtTime(0.09 * volume, start + 0.6);
+      gain.gain.linearRampToValueAtTime(0, start + length);
+      const source = new OscillatorNode(context, { type: 'sawtooth', frequency });
+      const [tremble, depth] = [new OscillatorNode(context, { frequency: 5.6 }), new GainNode(context, { gain: 0 })];
+      depth.gain.setValueAtTime(0, start);
+      depth.gain.linearRampToValueAtTime(26, start + 0.5);
+      tremble.connect(depth).connect(source.detune);
+      source.connect(new BiquadFilterNode(context, { type: 'lowpass', frequency: 2600 })).connect(new BiquadFilterNode(context, { type: 'peaking', frequency: 1100, gain: 6 })).connect(gain).connect(band);
+      for (const one of [source, tremble]) {
+        one.start(start);
+        one.stop(start + length);
+      }
+    },
+    // A soft electric piano.
+    keys(band, pitch, volume, start) {
+      const frequency = 262 * 2 ** (pitch / 12);
+      tone(band, 'sine', [frequency, frequency], 0.2 * volume, start, 1.1);
+      tone(band, 'triangle', [frequency * 2, frequency * 2], 0.05 * volume, start, 0.45);
     },
   };
   /** The tune that is playing, on a volume knob of its own. */
@@ -135,8 +167,11 @@ async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffe
     play({ sound, volume, pitch = 1 }: Cue) {
       sounds[sound](volume, pitch);
     },
-    /** Plays what goes with a dance or a fight that has been going on for `shown` seconds. It stops when they do. */
-    accompany(name: Show | null, shown: number) {
+    /**
+     * Plays what goes with a dance or a fight that has been going on for `shown` seconds. It
+     * stops when they do. When they sing `together`, there is a second voice, a shade lower.
+     */
+    accompany(name: Show | null, shown: number, together: boolean) {
       if (name === (band?.name ?? null)) return;
       if (band) {
         const { gain } = band;
@@ -147,7 +182,12 @@ async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffe
       if (!band || !name) return;
       band.gain.connect(master);
       const start = context.currentTime - shown;
-      for (const { at, sound, pitch, volume } of TUNES[name]) if (at >= shown - 0.05) notes[sound](band.gain, pitch, volume, Math.max(context.currentTime, start + at));
+      const knob = band.gain;
+      const sound = ({ at, sound, pitch, volume, length }: Note) => at >= shown - 0.05 && notes[sound](knob, pitch, volume, Math.max(context.currentTime, start + at), length);
+      TUNES[name].forEach(sound);
+      if (!together || !isSong(name)) return;
+      const later = MEMES[name].offbeat + 0.02;
+      for (const note of TUNES[name]) if (note.sound === 'wheek') sound({ ...note, at: note.at + later, pitch: note.pitch - 0.12, volume: 0.7 });
     },
     setPurr(amount: number) {
       // Each purr starts from its beginning, so that it answers the hand at once.
@@ -194,7 +234,7 @@ export function createSounds() {
         wake();
       } else void context?.suspend();
     },
-    update(cues: Cue[], purr: number, show: Show | null, shown: number) {
+    update(cues: Cue[], purr: number, show: Show | null, shown: number, together: boolean) {
       if (!voice || context?.state !== 'running') {
         const calls = cues.filter(({ sound }) => sound === 'snap' || sound === 'wheek');
         if (calls.length) [late, lateSince] = [[...late, ...calls], performance.now()];
@@ -205,7 +245,7 @@ export function createSounds() {
       late = [];
       cues.forEach(voice.play);
       voice.setPurr(purr);
-      voice.accompany(show, shown);
+      voice.accompany(show, shown, together);
     },
   };
 }

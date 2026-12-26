@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import './styles.css';
-import type { Food } from './behavior/behavior';
 import { createHerd } from './behavior/herd';
-import { MEMES, type Meme } from './behavior/memes';
+import { isMeme, MEMES, type Meme } from './behavior/memes';
+import { isSong } from './behavior/songs';
 import { toShape } from './character/bodySettings';
 import { BREED_NAMES, BREEDS } from './character/breeds';
 import { loadModel } from './character/loadGuineaPig';
@@ -10,6 +10,7 @@ import { createPetting } from './interaction/petting';
 import { createPet } from './pet';
 import { createBrawl } from './scene/brawl';
 import { createScene } from './scene/createScene';
+import { createPointer } from './scene/pointer';
 import { createAutoLevel, LEVELS, type Level, type Quality } from './scene/quality';
 import { createSounds } from './sound/sounds';
 import { SPACES } from './spaces';
@@ -74,18 +75,28 @@ async function start() {
   /** The one the camera is with. It does not leave while a hand is on somebody. */
   let watched = chosen;
   let viewer = 0;
+  /** Whether they are doing a dance or a song together. */
+  let together = false;
   const bodyPanel = document.querySelector<HTMLElement>('#body-shape')!;
-  const feedButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-food]')];
-  for (const button of feedButtons) button.addEventListener('click', () => herd.offer(button.dataset.food as Food));
+  // Whether food and dances are for both of them, or only for the one that is chosen. An arrow shows which one that is.
+  const who = document.querySelector<HTMLSelectElement>('#who')!;
+  const alone = () => who.value === 'one';
+  const pointer = createPointer(scene);
+  who.disabled = false;
+  who.addEventListener('change', () => alone() && pointer.show());
+  const treatButton = document.querySelector<HTMLButtonElement>('#treat')!;
+  treatButton.addEventListener('click', () => herd.offer(viewer, alone() ? pets.indexOf(chosen) : undefined));
   const snapButton = document.querySelector<HTMLButtonElement>('#snap')!;
-  snapButton.addEventListener('click', () => herd.snap(viewer, pets.indexOf(chosen)));
-  const dances = document.querySelector<HTMLSelectElement>('#meme')!;
-  for (const [name, { title }] of Object.entries(MEMES)) dances.add(new Option(title, name));
-  dances.addEventListener('change', () => {
-    herd.perform(dances.value as Meme, viewer, pets.indexOf(chosen));
-    // Back to the first line, so that the same dance can be asked for again.
-    dances.value = '';
-  });
+  snapButton.addEventListener('click', () => herd.snap(viewer, pets.indexOf(chosen), alone()));
+  const [dances, songs] = ['#meme', '#song'].map((id) => document.querySelector<HTMLSelectElement>(id)!);
+  for (const [name, { title }] of Object.entries(MEMES)) (isSong(name) ? songs : dances).add(new Option(title, name));
+  for (const list of [dances, songs]) {
+    list.addEventListener('change', () => {
+      herd.perform(list.value as Meme, viewer, pets.indexOf(chosen), alone());
+      // Back to the first line, so that the same one can be asked for again.
+      list.value = '';
+    });
+  }
   setupSpacePicker(space, (name) => {
     herd.move(SPACES[name].pen);
     enter(SPACES[name]);
@@ -102,16 +113,20 @@ async function start() {
     if (touch && touch.pet !== chosen) {
       chosen = touch.pet;
       for (const show of panels) show(chosen);
+      if (alone()) pointer.show();
     }
     if (!touch) watched = chosen;
     const states = pets.map((pet) => pet.update(dt, now, touch?.pet === pet ? touch : null, camera, pet === chosen ? debug?.pose : undefined));
     const [mine, others] = [states[pets.indexOf(watched)], states.filter((_, i) => pets[i] !== watched)];
     viewer = mine.viewer;
-    for (const control of [snapButton, dances, ...feedButtons]) control.disabled = herd.eating;
+    for (const control of [snapButton, dances, songs, treatButton]) control.disabled = alone() ? chosen.behavior.eating : herd.eating;
     // One leaf is snapped for all of them.
-    const cues = states.flatMap(({ cues }, i) => cues.filter(({ sound }) => sound !== 'snap' || i === 0).map((cue) => ({ ...cue, pitch: pets[i].voice })));
+    const snapped = states.findIndex(({ cues }) => cues.some(({ sound }) => sound === 'snap'));
+    const cues = states.flatMap(({ cues }, i) => cues.filter(({ sound }) => sound !== 'snap' || i === snapped).map((cue) => ({ ...cue, pitch: pets[i].voice })));
     const star = [mine, ...others].find(({ show }) => show);
-    sounds.update(cues, Math.max(...states.map(({ purr }) => purr)), star?.show ?? null, star?.shown ?? 0);
+    // Until the last one of them is done, too.
+    together = star !== undefined && isMeme(star.show!) && (together || states.every(({ name }) => name === star.show));
+    sounds.update(cues, Math.max(...states.map(({ purr }) => purr)), star?.show ?? null, star?.shown ?? 0, together);
     showBrawl(star?.show === 'fight' ? star.shown : null, states.map(({ place }) => place), camera);
     if (debug) {
       debug.showTouch(touch?.region);
@@ -123,7 +138,8 @@ async function start() {
       }
     }
     punch(mine.punch);
-    follow(dt, mine.place, others[0].place);
+    follow(dt, mine.place, others[0].place, together);
+    pointer.update(dt, states[pets.indexOf(chosen)].place, camera);
     for (const { pig } of pets) pig.update(camera);
     renderer.render(scene, camera);
   });

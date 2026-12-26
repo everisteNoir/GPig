@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { LANDMARKS, type Point } from './guineaPigConfig';
-import { createSoftBody, MAX_DEPTH, PRESS_DEPTH, softnessOf, type SoftBody } from './softBody';
+import { DEFAULT_SHAPE } from './bodyShape';
+import { createSoftBody, lumpsOf, LUMPS, MAX_DEPTH, PRESS_DEPTH, softnessOf, type SoftBody } from './softBody';
 import { readTestModel } from './testModel';
 
 const spot = new THREE.Vector3(0.7, 0, -0.4);
@@ -54,9 +55,51 @@ describe('soft body', () => {
     expect(soft.dents.filter((dent) => dent.depth > 0.05)).toHaveLength(1);
   });
 
+  describe('fat', () => {
+    /** How far the belly swings while the animal is moved, one entry a frame. */
+    function carry(soft: SoftBody, seconds: number, where: (t: number) => [number, number, number], dt = 1 / 60) {
+      const bones = { hips: new THREE.Bone(), head: new THREE.Bone() };
+      return Array.from({ length: Math.round(seconds / dt) }, (_, i) => {
+        for (const bone of Object.values(bones)) bone.position.set(...where(i * dt));
+        return soft.jiggle(dt, bones);
+      });
+    }
+    const jump = (t: number): [number, number, number] => [0, t > 0.2 && t < 0.65 ? 9 * (t - 0.2) * (0.65 - t) : 0, 0];
+
+    it('hangs still on an animal that stands or glides along', () => {
+      expect(Math.max(...carry(createSoftBody(), 2, () => [0, 0, 0]).map(Math.abs))).toBeLessThan(1e-6);
+      expect(Math.abs(carry(createSoftBody(), 6, (t) => [0, t, 0]).at(-1)!)).toBeLessThan(0.003);
+    });
+
+    it('is thrown about by a jump, bounces a few times and settles', () => {
+      const up = carry(createSoftBody(), 3.5, jump);
+      const after = up.slice(40);
+      expect(Math.min(...after)).toBeLessThan(-0.07);
+      expect(after.filter((value, i) => i > 0 && Math.sign(value) !== Math.sign(after[i - 1]) && Math.abs(value - after[i - 1]) > 0.004).length).toBeGreaterThan(3);
+      expect(Math.abs(up.at(-1)!)).toBeLessThan(0.004);
+    });
+
+    it('jiggles more the fatter it is, but only so far, even on slow frames', () => {
+      const swing = (fullness: number, dt?: number) => {
+        const soft = createSoftBody();
+        soft.fatten({ ...DEFAULT_SHAPE, fullness, belly: fullness });
+        return Math.max(...carry(soft, 3, jump, dt).map(Math.abs));
+      };
+      expect(swing(0.6)).toBeGreaterThan(1.2 * swing(0));
+      expect(swing(-1)).toBeLessThan(0.6 * swing(0));
+      expect(swing(1, 0.1)).toBeLessThan(2 * LUMPS[0].most);
+    });
+
+    it('does not fly after an animal that is put somewhere else', () => {
+      expect(Math.max(...carry(createSoftBody(), 1, (t) => (t < 0.5 ? [0, 0, 0] : [9, 0, 9])).map(Math.abs))).toBeLessThan(1e-6);
+    });
+  });
+
   it('is soft on the torso and firm on the face, ears and feet', () => {
-    const { positions } = readTestModel();
+    const { positions, bones, weights } = readTestModel();
     const softness = softnessOf(positions);
+    let jiggly = 0;
+    const lumps = lumpsOf(positions, bones, weights);
     const nearest = ([x, y, z]: Point) => {
       let best = 0;
       let bestDistance = Infinity;
@@ -64,10 +107,16 @@ describe('soft body', () => {
         const distance = Math.hypot(positions[v * 3] - x, positions[v * 3 + 1] - y, positions[v * 3 + 2] - z);
         if (distance < bestDistance) [best, bestDistance] = [v, distance];
       }
+      jiggly = Math.max(...lumps.slice(best * 3, best * 3 + 3));
       return softness[best];
     };
     for (const point of [LANDMARKS.nose, ...LANDMARKS.eyes, ...LANDMARKS.earCenters, ...LANDMARKS.frontPaws, ...LANDMARKS.hindPaws]) {
       expect(nearest(point)).toBeLessThan(0.05);
+      expect(jiggly).toBeLessThan(0.05);
+    }
+    for (const point of [[0.4, -0.55, -0.3], [0.3, 0.1, -1.2], [0, -0.55, 0.75]] as Point[]) {
+      nearest(point);
+      expect(jiggly).toBeGreaterThan(0.5);
     }
     expect(nearest([0.8, -0.2, -0.3])).toBeGreaterThan(0.8);
     expect(nearest([0, 0.7, -0.3])).toBeGreaterThan(0.7);

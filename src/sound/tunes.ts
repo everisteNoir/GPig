@@ -1,14 +1,16 @@
 import { FIGHT, type Show } from '../behavior/fight';
-import { BEAT, DUN, HUH, UIA } from '../behavior/memes';
+import { BEAT, FLIP, HUH, UIA } from '../behavior/memes';
+import { SONGS, type Song } from '../behavior/songs';
 
 export interface Note {
   /** Seconds from the start of the dance. */
   at: number;
-  /** `sing` is the voice of a guinea pig. */
-  sound: 'sing' | 'kick' | 'hat' | 'boom' | 'horn' | 'bell' | 'bonk' | 'punch' | 'slap' | 'boing';
-  /** In semitones from the middle of its voice, or of the horn's. */
+  /** `sing` is a squeak of a guinea pig, and `wheek` its whistle, held on the note for `length` seconds. */
+  sound: 'sing' | 'wheek' | 'kick' | 'hat' | 'boom' | 'violin' | 'keys' | 'bell' | 'bonk' | 'punch' | 'slap' | 'boing';
+  /** In semitones from the middle of its voice, or of the instrument's. */
   pitch: number;
   volume: number;
+  length?: number;
 }
 
 /** A line of notes `beat` seconds apart. `.` is a rest; pitches are in semitones. */
@@ -22,6 +24,20 @@ const drums = (from: number, beat: number, beats: number): Note[] =>
 const u = BEAT.uia;
 const c = BEAT.chipi;
 const h = BEAT.happy;
+const b = BEAT.bop;
+const l = BEAT.chill;
+const chord = (at: number, pitches: number[]): Note[] => pitches.map((pitch, i) => ({ at: at + i * 0.02, sound: 'keys', pitch, volume: 0.7 }));
+
+/** Sung by guinea pigs, with a soft piano that goes oom-pah. */
+const song = (name: Song): Note[] => {
+  const { beat, melody, chords } = SONGS[name];
+  return [
+    ...melody.map(({ at, length, pitch }): Note => ({ at, sound: 'wheek', pitch, volume: 1, length: length * 0.9 })),
+    ...chords.flatMap(({ at, length, pitch }) =>
+      Array.from({ length: Math.round(length / beat) }, (_, i) => (i ? [4, 7] : [0]).map((up): Note => ({ at: at + i * beat, sound: 'keys', pitch: pitch + up, volume: i ? 0.3 : 0.8 }))).flat(),
+    ),
+  ];
+};
 
 const BLOWS = ['slap', 'punch', 'bonk', 'slap', 'boing', 'punch', 'slap', 'bonk'] as const;
 
@@ -54,8 +70,34 @@ export const TUNES: Record<Show, Note[]> = {
     ...drums(0, h, 20),
   ],
   huh: [...line('sing', HUH[0], 0.13, '-4 3', 0.9), ...line('sing', HUH[1], 0.13, '-7 -1', 0.9), { at: HUH[1], sound: 'boom', pitch: 0, volume: 0.8 }],
-  drama: DUN.flatMap((at, i) => [
-    ...[0, 3, 6].map((pitch): Note => ({ at, sound: 'horn', pitch: pitch - i, volume: i === 2 ? 1 : 0.8 })),
-    { at, sound: 'boom', pitch: 0, volume: 0.6 + 0.2 * i },
-  ]),
+  sad: [
+    ...line('violin', 0.2, BEAT.sad, '0 . 3 2 0 . -5 . -4 . 0 -2 -5 . -7 .'),
+    // And a sob here and there.
+    ...line('sing', 2.6, 1.9, '-9 -10 -12', 0.35),
+  ],
+  birthday: song('birthday'),
+  // With sleigh bells.
+  jingle: [...song('jingle'), ...song('jingle').filter(({ sound }) => sound === 'wheek').map(({ at }): Note => ({ at, sound: 'hat', pitch: 0, volume: 0.8 }))],
+  twinkle: song('twinkle'),
+  jacques: song('jacques'),
+  joy: song('joy'),
+  bop: [
+    ...line('keys', 0, b, '-12 -5 -12 -9 -10 -3 -10 -7  -12 -5 -12 -9 -7 -5 -10 -10  -12 -5 -12 -9 -10 -3 -7 -12'),
+    ...line('sing', 0, b, '. . 0 3 . . 2 5  . . 0 3 7 5 2 .  . . 0 3 . 9 7 .', 0.8),
+    ...drums(0, b, 24),
+  ],
+  // A roll on the drum, up, and down again on all fours.
+  flip: [
+    ...Array.from({ length: 11 }, (_, i): Note => ({ at: i * 0.055, sound: 'hat', pitch: 0, volume: 0.3 + 0.07 * i })),
+    { at: FLIP.up, sound: 'boing', pitch: 3, volume: 1 },
+    { at: FLIP.down, sound: 'boom', pitch: 0, volume: 1 },
+    { at: FLIP.down, sound: 'punch', pitch: 0, volume: 0.7 },
+    ...line('sing', FLIP.down + 0.25, 0.13, '0 4 7 12'),
+    { at: FLIP.down + 0.64, sound: 'bell', pitch: 0, volume: 0.9 },
+  ],
+  chill: [
+    ...[[-12, -5, -1, 4], [-7, -3, 0, 5], [-10, -3, 0, 5], [-5, -1, 2, 7], [-12, -5, -1, 4]].flatMap((pitches, i) => chord(i * 4 * l, pitches)),
+    ...line('keys', 0, l / 2, '. . . . 7 . 4 . . . . . 9 . 7 5 . . . . 4 . 5 . . . . . 2 . 4 .', 0.5),
+    ...drums(0, l, 18).map((note) => ({ ...note, volume: note.volume * 0.55 })),
+  ],
 };

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createPen, polar, type Pen, type Spot } from '../behavior/pen';
 import { smoothstep } from '../character/math';
-import { addLogs, BARK, box, createBuilder, createContactShadows, createGlow, createGround, createSeeThrough, ringsAround, seeded, type Builder } from './build';
+import { addLogs, BARK, box, createBuilder, createContactShadows, createGlow, createGround, createSeeThrough, createTiers, ringsAround, seeded, underTiers, type Builder } from './build';
 import type { Space } from './space';
 
 const SNOW = 0xf4f7fc;
@@ -14,9 +14,10 @@ const pen = createPen({
   track: 6.2,
   gaps: [20, 105, 255],
   logs: [{ at: 70, kind: 'snowy' }, { at: 140, kind: 'snowy' }, { at: 300, kind: 'snowy' }],
-  house: { at: 192, away: 9.9 },
+  house: { at: 243, away: 9.9 },
   fire: { at: 215, away: 2.3, side: 279 },
   solids: [{ at: 172, away: 3.9, radius: 1.05 }, { ...SNOW_PIG, radius: 1.35 }],
+  tiers: { foot: { at: 131, away: 9.9 }, decks: [{ at: 160, away: 9.8, radius: 2.2, height: 0.9 }, { at: 203, away: 10.2, radius: 2.6, height: 1.8 }] },
 });
 const { house: TENT, fire: FIRE } = pen as { [K in keyof Pen]: NonNullable<Pen[K]> };
 /** Poles with a string of lamps between them go round the camp. */
@@ -278,17 +279,19 @@ export const snowCamp: Space = {
     const seeThrough = createSeeThrough(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), `away > ${(POLE_RING - 0.9).toFixed(2)}`);
     const things = new THREE.Mesh(builder.build(), seeThrough.material);
     things.receiveShadow = true;
+    const tiers = createTiers(pen, { legs: 'logs', side: 0x7c5c46, floor: [0xb08a68, 0xa27c5c], plank: [0xb48d69, 0x8d6a4d], rim: SNOW });
     const chairs = CHAIRS.map(({ at, away }): [Spot, number, number, number] => [polar(at, away), 1.6, 1.6, 0]);
-    const shadows = createContactShadows([[TENT, 5.6, 5.6, TENT.turn], ...chairs, [polar(SNOW_PIG.at, SNOW_PIG.away), 3, 3.6, polar(SNOW_PIG.at, 1).turn]], pen, '58 70 112');
+    const shadows = createContactShadows([[TENT, 5.6, 5.6, TENT.turn], ...chairs, [polar(SNOW_PIG.at, SNOW_PIG.away), 3, 3.6, polar(SNOW_PIG.at, 1).turn], ...underTiers(pen)], pen, '58 70 112');
     const uniforms = { uTime: { value: 0 }, uPig: { value: new THREE.Vector3() } };
     const lights = createLights();
     return {
-      objects: [createSnowField(), shadows, things, lights.group, createSnowfall(uniforms)],
+      objects: [createSnowField(), shadows, things, tiers.mesh, lights.group, createSnowfall(uniforms)],
       update(dt, pig, camera) {
         uniforms.uTime.value += dt;
         uniforms.uPig.value.set(pig.x, 0, pig.z);
         lights.flicker(uniforms.uTime.value);
         seeThrough.look(pig, camera);
+        tiers.look(pig, camera);
         lights.look(pig, camera);
       },
     };

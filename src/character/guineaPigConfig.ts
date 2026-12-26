@@ -33,11 +33,8 @@ export const EYE_RADIUS: Point = [0.075, 0.078, 0.085];
 /** Half size of the painted eyeball. */
 export const EYEBALL_RADIUS: Point = [0.052, 0.064, 0.056];
 
-/** Ellipsoids of bare skin on the face, which every coat leaves as they are on the photo texture. */
-export const FACE_SKIN: { centre: Point; radii: Point }[] = [
-  { centre: [0, 0, 1.338], radii: [0.12, 0.09, 0.11] },
-  { centre: [0, -0.16, 1.31], radii: [0.12, 0.05, 0.11] },
-];
+/** The bare skin of the nose, which every coat leaves as it is on the photo texture. */
+export const NOSE_SKIN: { centre: Point; radii: Point } = { centre: [0, 0.012, 1.338], radii: [0.115, 0.07, 0.11] };
 /** The same for the soles and toes, which are plain pink. */
 export const FOOT_SKIN: { centre: Point; radii: Point }[] = [
   ...LANDMARKS.frontPaws.map(([x, y, z]) => ({ centre: [x, y - 0.02, z + 0.04] as Point, radii: [0.19, 0.095, 0.22] as Point })),

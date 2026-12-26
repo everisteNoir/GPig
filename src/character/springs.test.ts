@@ -6,17 +6,16 @@ import { createSprings } from './springs';
 function play(springs: ReturnType<typeof createSprings>, pose: Partial<Pose>, seconds: number, dt = 1 / 60) {
   return Array.from({ length: Math.round(seconds / dt) }, () => {
     const out = { ...REST_POSE, ...pose };
-    const belly = springs(dt, out, 0);
-    return { pose: out, belly };
+    springs(dt, out);
+    return { pose: out };
   });
 }
 
 describe('springs', () => {
   it('leaves a still animal alone', () => {
-    for (const { pose, belly } of play(createSprings(), { headYaw: 0.2, stand: 0.5 }, 1)) {
+    for (const { pose } of play(createSprings(), { headYaw: 0.2, stand: 0.5 }, 1)) {
       expect(pose.headYaw).toBeCloseTo(0.2);
       expect(pose.stand).toBeCloseTo(0.5);
-      expect(Math.abs(belly.up)).toBeLessThan(1e-6);
     }
   });
 
@@ -29,15 +28,13 @@ describe('springs', () => {
     expect(yaw.at(-1)).toBeCloseTo(0.4, 3);
   });
 
-  it('stretches in a jump, squashes on landing and wobbles for a moment', () => {
+  it('stretches in a jump, and squashes on landing', () => {
     const springs = createSprings();
     play(springs, {}, 0.2);
     const air = Array.from({ length: 30 }, (_, i) => play(springs, { hop: 3 * (i / 30) * (1 - i / 30) }, 1 / 60)[0]);
     const after = play(springs, {}, 2);
     expect(Math.min(...air.map(({ pose }) => pose.squash))).toBeLessThan(-0.3);
     expect(Math.max(...after.map(({ pose }) => pose.squash))).toBeGreaterThan(0.15);
-    expect(Math.max(...after.map(({ belly }) => Math.abs(belly.up)))).toBeGreaterThan(0.03);
-    expect(Math.abs(after.at(-1)!.belly.up)).toBeLessThan(0.002);
   });
 
   it('stays steady when frames are slow', () => {

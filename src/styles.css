@@ -43,10 +43,26 @@ body {
 
 .toolbar {
   position: fixed;
+  left: 1rem;
   right: 1rem;
   bottom: 1rem;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.5rem;
+  /* The gaps between the buttons belong to the picture. */
+  pointer-events: none;
+}
+
+.toolbar > * {
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+/* As wide as their first line, not as their longest one. */
+#meme,
+#song {
+  width: 6.2rem;
 }
 
 .toggle {
@@ -174,6 +190,12 @@ input[type='color'] {
   cursor: pointer;
 }
 
+@media (max-width: 960px) {
+  .drawer {
+    bottom: 6.8rem;
+  }
+}
+
 @media (max-width: 640px) {
   .drawer {
     top: 55%;
@@ -185,7 +207,6 @@ input[type='color'] {
   .toolbar {
     left: 0.5rem;
     right: 0.5rem;
-    flex-wrap: wrap;
     justify-content: center;
     gap: 0.3rem;
     font-size: 0.85rem;

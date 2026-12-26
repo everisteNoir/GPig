@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { FUR_DENSITIES, FUR_LENGTHS, PATTERNS, type CoatSettings } from './coatSettings';
-import { FACE_SKIN, FOOT_SKIN, LANDMARKS } from './guineaPigConfig';
+import { FOOT_SKIN, LANDMARKS, NOSE_SKIN } from './guineaPigConfig';
 import { ON_EAR } from './outfit';
 
-const SKIN_AREAS = [...FACE_SKIN, ...FOOT_SKIN];
+const SKIN_AREAS = [NOSE_SKIN, ...FOOT_SKIN];
 const NOISE_SIZE = 64;
 
 function createNoiseTexture(): THREE.Data3DTexture {
@@ -37,7 +37,7 @@ uniform sampler2D uImage;
 uniform highp sampler3D uNoise;
 varying vec3 vBase;
 varying float vTextured; // how much of the photo texture there is: 1 on the face, 0 on the body
-varying float vSkin; // distance from the bare skin of the nose, lips and feet: 1 at its edge
+varying float vSkin; // distance from the bare skin of the nose and feet: 1 at its edge
 varying float vEar; // 1 on the ears
 
 // Value noise read from a small random volume: one texture fetch instead of eight hashes.
@@ -116,20 +116,41 @@ vec3 alarmed(vec3 colour, vec3 p) {
   return mix(colour, vec3(1.0, 0.04, 0.02) * (0.35 + 0.65 * max(colour.r, colour.g)), 0.8 * lit * uAlarm.z);
 }
 
+/**
+ * The nostrils, and under them the little that shows of a guinea pig's mouth: a groove that
+ * parts into two small curves. The photo's own mouth has lips, which are painted over with fur.
+ */
+vec3 muzzle(vec3 colour, vec3 fur, vec3 p) {
+  float x = abs(p.x);
+  vec3 dark = vec3(0.13, 0.05, 0.045);
+  colour = mix(colour, fur, (1.0 - smoothstep(0.12, 0.17, x)) * smoothstep(-0.105, -0.13, p.y) * smoothstep(-0.26, -0.21, p.y));
+  // The photo is spoiled on one side of the nose, so both sides are painted anew.
+  vec2 nostril = vec2(x - 0.076, p.y - 0.034);
+  nostril = vec2(nostril.x * 0.9 + nostril.y * 0.44, nostril.y * 0.9 - nostril.x * 0.44) / vec2(0.034, 0.02);
+  vec3 skin = mix(vec3(0.5, 0.24, 0.19), colour, 0.35);
+  if (uPattern == 8) skin = vec3(0.36, 0.2, 0.17);
+  colour = mix(colour, skin, 1.0 - smoothstep(1.2, 2.1, length(nostril)));
+  colour = mix(colour, dark, 0.85 * (1.0 - smoothstep(0.45, 1.1, length(nostril))));
+  float groove = (1.0 - smoothstep(0.003, 0.011, x)) * smoothstep(-0.03, -0.06, p.y) * smoothstep(-0.155, -0.147, p.y);
+  float curve = -0.137 - 0.022 * sin(3.14159 * min(x / 0.088, 1.0));
+  float mouth = (1.0 - smoothstep(0.004, 0.012, abs(p.y - curve))) * (1.0 - smoothstep(0.07, 0.095, x));
+  return mix(colour, dark, 0.75 * max(0.7 * groove, mouth));
+}
+
 vec3 applyCoat(vec3 photo, vec3 p) {
-  if (uPattern == 0 && vTextured >= 1.0) return photo;
+  bool front = p.z > 1.1 && abs(p.x) < 0.2;
+  if (uPattern == 0 && vTextured >= 1.0) return front ? muzzle(photo, vec3(0.62, 0.53, 0.44), p) : photo;
   // The face's own skin comes from the photo; the feet are plain pink.
   float fur = smoothstep(0.85, 1.15, vSkin);
   vec3 skin = mix(vec3(0.5, 0.25, 0.2), photo, vTextured);
-  // A paler, browner nose and mouth go with the honey coat.
+  // A paler, browner nose goes with the honey coat.
   vec3 painted = coatPaint(p);
   if (uPattern == 8) {
     skin = mix(skin, dot(skin, vec3(0.3, 0.5, 0.2)) * vec3(1.35, 0.92, 0.82), 0.7);
-    // Its lips are the colour of the fur round them, so that only the line between them shows.
-    if (p.z > 1.0) skin = mix(skin, painted * vec3(0.5, 0.43, 0.4), 0.85 * (1.0 - smoothstep(-0.12, -0.09, p.y)));
     painted = mix(painted, vec3(0.4, 0.21, 0.16), 0.75 * vEar);
   } else painted = mix(painted, painted * vec3(0.82, 0.6, 0.55), vEar);
   painted = mix(skin, painted, fur);
+  if (front) painted = muzzle(painted, coatPaint(p), p);
   return uPattern == 0 ? mix(painted, photo, vTextured) : painted;
 }
 

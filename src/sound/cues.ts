@@ -60,6 +60,8 @@ export function createCues(slow = 0) {
       const rises = (key: keyof Pose, level: number) => last.pose[key] <= level && now.pose[key] > level;
       // Squeaks when it jumps for joy or is tickled, and comes down with a thud.
       if (rises('hop', 0.12) && now.behavior === 'popcorn') cues.push({ sound: 'squeak', volume: 1 });
+      // Complains with every stamp of its foot.
+      if (now.behavior === 'envy' && rises('pawLift', 0.5)) cues.push({ sound: 'squeak', volume: 0.8 });
       if (last.pose.hop > 0 && now.pose.hop <= 0) cues.push({ sound: 'step', volume: 1 });
       if (now.region === 'belly' && last.region !== 'belly') cues.push({ sound: 'squeak', volume: 0.7 });
       // While it whistles its mouth moves too, but the lettuce is still far away.

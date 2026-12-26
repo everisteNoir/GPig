@@ -10,15 +10,15 @@ import { createFur, disposeFur, furAmounts, type FurQuality } from './fur';
 import { LANDMARKS, type Point } from './guineaPigConfig';
 import { createOutfit, type Outfit } from './outfit';
 import { applyPose, BONE_NAMES, createSkeleton, fitSkeleton, settled, type Pose } from './rig';
-import { createSoftBody, sagOf, softnessOf } from './softBody';
+import { createSoftBody, lumpsOf, sagOf, softnessOf } from './softBody';
 import { createWhiskers } from './whiskers';
 
 export interface GuineaPig {
   object: THREE.Object3D;
   setShape(shape: BodyShape): void;
   setPose(pose: Pose): void;
-  /** Swings the soft belly this far up and along. */
-  wobble(up: number, along: number): void;
+  /** Call every frame once it is posed and placed: its fat jiggles. Returns how far the belly has swung up. */
+  jiggle(dt: number): number;
   wear(outfit: Outfit): void;
   /** Call every frame once it is posed and placed: clothes flutter at `forward` units per second. */
   flutter(dt: number, forward: number, up: number): void;
@@ -26,8 +26,8 @@ export interface GuineaPig {
   setBlink(closed: number): void;
   /** Call every frame, before rendering. */
   update(camera: THREE.Camera): void;
-  /** Puts the animal on the floor at `x`, `z`, facing `heading` radians from +Z. */
-  place(x: number, z: number, heading: number): void;
+  /** Puts the animal on the floor at `x`, `z`, facing `heading` radians from +Z. The floor may be up at `y`, and rise by `tilt` radians. */
+  place(x: number, z: number, heading: number, y?: number, tilt?: number): void;
   /** Where the mouth is in the world right now, written into `target`. */
   mouth(target: THREE.Vector3): THREE.Vector3;
   /**
@@ -73,7 +73,9 @@ export function createGuineaPig(model: Model, breed: Breed, shape: BodyShape): G
   geometry.setAttribute('position', positions);
   geometry.setAttribute('normal', normals);
   geometry.setAttribute('furAmount', new THREE.BufferAttribute(furAmounts(base, breed.fluff), 1));
-  geometry.setAttribute('sag', new THREE.BufferAttribute(sagOf(base, geometry.getAttribute('skinIndex').array, geometry.getAttribute('skinWeight').array), 2));
+  const [carriers, weights] = [geometry.getAttribute('skinIndex').array, geometry.getAttribute('skinWeight').array];
+  geometry.setAttribute('sag', new THREE.BufferAttribute(sagOf(base, carriers, weights), 2));
+  geometry.setAttribute('lumps', new THREE.BufferAttribute(lumpsOf(base, carriers, weights), 3));
   geometry.setAttribute('softness', new THREE.BufferAttribute(softnessOf(base), 1));
 
   const coat = createCoat();
@@ -115,6 +117,7 @@ export function createGuineaPig(model: Model, breed: Breed, shape: BodyShape): G
     middle = (min.z + max.z) / 2;
 
     fitSkeleton(bones, skeleton, next);
+    softBody.fatten(next);
     // The head bone's resting place in the mesh's own space.
     const headPivot = new THREE.Vector3().setFromMatrixPosition(skeleton.boneInverses[BONE_NAMES.indexOf('head')].clone().invert());
     eyes.fit(next, headPivot);
@@ -142,15 +145,16 @@ export function createGuineaPig(model: Model, breed: Breed, shape: BodyShape): G
       whiskers.twitch(pose.nose);
       softBody.settle(settled(pose));
     },
-    wobble: softBody.wobble,
+    jiggle: (dt) => softBody.jiggle(dt, bones),
     wear: outfit.wear,
     flutter: outfit.update,
     setBlink: eyes.setBlink,
     update: (camera) => eyes.look(bones.head, camera),
-    place(x, z, heading) {
+    place(x, z, heading, y = 0, tilt = 0) {
+      const [lean, tall] = [Math.sin(tilt) * LANDMARKS.groundY, -Math.cos(tilt) * LANDMARKS.groundY];
       // At rest the two offsets cancel out.
-      object.position.set(x, -LANDMARKS.groundY, z + middle);
-      object.rotation.y = heading;
+      object.position.set(x + Math.sin(heading) * lean, y + tall, z + middle + Math.cos(heading) * lean);
+      object.rotation.set(-tilt, heading, 0, 'YXZ');
       mesh.position.z = -middle;
     },
     mouth(target) {

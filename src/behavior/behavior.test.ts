@@ -88,10 +88,20 @@ describe.each(Object.entries(SPACES))('living in the %s', (_, { pen }) => {
     let lowest = Infinity;
     let furthest = 0;
     let sideways = 0;
+    let offside = -Infinity;
+    let upstairs = false;
     const names = new Set<string>();
     for (let seed = 1; seed <= 3; seed++) {
-      for (const { name, place, pose } of run(createBehavior(pen, seeded(seed * 77)), 300)) {
+      const behavior = createBehavior(pen, seeded(seed * 77));
+      for (let i = 0; i < 300 / FRAME; i++) {
+        const { name, pose } = behavior.update(FRAME, false);
+        const { place } = behavior.seen;
         names.add(name);
+        if (pen.levelOf(place) > 0) {
+          upstairs = true;
+          offside = Math.max(offside, Math.min(...pen.decks.map((deck) => Math.hypot(place.x - deck.x, place.z - deck.z) - deck.radius), ...pen.ramps.map(({ low, way }) => Math.abs((place.x - low.x) * way.z - (place.z - low.z) * way.x) - 0.7)));
+          continue;
+        }
         furthest = Math.max(furthest, Math.hypot(place.x, place.z));
         for (const solid of pen.solids) {
           // It goes over the logs and through the tunnel.
@@ -116,6 +126,9 @@ describe.each(Object.entries(SPACES))('living in the %s', (_, { pen }) => {
     // Whenever it is over a log it is well up in the air.
     expect(lowest).toBeGreaterThan(LOG_HEIGHT);
     expect(lowest).toBeLessThan(2);
+    // It goes up on the platforms too, and keeps away from the edge.
+    expect(upstairs).toBe(true);
+    expect(offside).toBeLessThan(-0.3);
     // It only does what the space has the things for.
     expect(names.has('graze')).toBe(pen.grass);
     for (const name of ['hide', 'hay', 'drink', 'warm'] as const) if (!pen.stands[name]) expect(names).not.toContain(name);
@@ -154,9 +167,9 @@ describe('moving about', () => {
       behavior.play(name);
       run(behavior, 5);
       behavior.snap(0);
-      behavior.move(SPACES.pool.pen);
+      behavior.move(SPACES.beach.pen);
       const [first] = run(behavior, 1);
-      expect(first).toMatchObject({ name: '', meal: null, place: SPACES.pool.pen.home });
+      expect(first).toMatchObject({ name: '', meal: null, place: SPACES.beach.pen.home });
       expect(first.pose.hop).toBe(0);
       expect(behavior.eating).toBe(false);
     }
