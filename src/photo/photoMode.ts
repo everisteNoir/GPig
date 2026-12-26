@@ -52,11 +52,17 @@ export function createPhotoMode({ view, pets, chosen, choose, pen, toggled, pose
 
   /** Fetches the font of the words, which happens only once it is needed. */
   const fetchFont = () => document.fonts.load(fontAt(settings.fonts[settings.style], 20));
+  // (document.fonts.check also says yes to a font that has never been used.)
+  const fetched = new Set<string>();
 
   /** Shows what will be in the picture, as large as there is room for. */
   function fit() {
     if (!on) return;
-    if (settings.style !== 'plain' && !document.fonts.check(fontAt(settings.fonts[settings.style], 20))) void fetchFont().then((found) => found.length && fit(), () => {});
+    const font = settings.fonts[settings.style];
+    if (settings.style !== 'plain' && !fetched.has(font)) {
+      fetched.add(font);
+      void fetchFont().then(fit, () => fetched.delete(font));
+    }
     const { clientWidth, clientHeight } = view.renderer.domElement.parentElement!;
     const below = Math.min(clientHeight - covered.bottom, document.querySelector('.toolbar')!.getBoundingClientRect().top);
     const print = layOut(settings.shape, settings.style);
