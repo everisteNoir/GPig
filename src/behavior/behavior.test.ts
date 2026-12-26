@@ -48,6 +48,33 @@ describe('behaviour when left alone', () => {
     expect(Math.abs(petted.at(-1)!.pose.headYaw)).toBeLessThan(0.15);
   });
 
+  it('lies down and yawns before it goes to sleep, with its eyes shut and its head back', () => {
+    const behavior = createBehavior(pen, seeded());
+    behavior.play('sleep');
+    const frames = run(behavior, 6);
+    const widest = frames.reduce((a, b) => (b.pose.gape > a.pose.gape ? b : a));
+    expect(widest.pose.gape).toBeGreaterThan(0.95);
+    expect(widest.pose.headPitch).toBeLessThan(-0.5);
+    expect(widest.pose.stand).toBeLessThan(-0.4);
+    expect(widest.blink).toBeGreaterThan(0.95);
+    // It takes its time to open its mouth, and is quick to shut it.
+    const open = frames.map(({ pose }) => pose.gape > 0.1);
+    const [from, to] = [open.indexOf(true), open.lastIndexOf(true)];
+    const most = frames.indexOf(widest);
+    expect(most - from).toBeGreaterThan(2 * (to - most));
+    expect(frames.at(-1)).toMatchObject({ name: 'sleep', blink: 1 });
+    expect(frames.at(-1)!.pose.gape).toBe(0);
+  });
+
+  it('shuts its mouth at once when it is touched in the middle of a yawn', () => {
+    const behavior = createBehavior(pen, seeded());
+    behavior.play('sleep');
+    expect(run(behavior, 1.7).at(-1)!.pose.gape).toBeGreaterThan(0.9);
+    const frames = run(behavior, 1, true);
+    expect(frames[Math.round(0.4 / FRAME)].pose.gape).toBe(0);
+    expect(sequence(frames)).not.toContain('wake');
+  });
+
   it('opens its eyes gradually when touched in its sleep', () => {
     const behavior = createBehavior(pen, seeded());
     behavior.play('sleep');
@@ -275,6 +302,24 @@ describe('feeding', () => {
     run(behavior, 2);
     behavior.offer('strawberry');
     expect(behavior.update(FRAME, false).meal?.kind).toBe('carrot');
+  });
+
+  it('eats a tuft of grass that comes up, bite by bite down to the ground', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const behavior = createBehavior(pen, seeded(seed));
+      behavior.play('tuft');
+      const frames = run(behavior, 25).filter(({ name }) => name === 'tuft');
+      const tufts = frames.map(({ meal }) => meal!.tuft!);
+      // It stays where it is, and only ever gets shorter.
+      expect(new Set(tufts.map(({ x, z }) => `${x},${z}`)).size).toBe(1);
+      expect(tufts[0].left).toBe(1);
+      expect(tufts.every(({ left }, i) => i === 0 || left <= tufts[i - 1].left)).toBe(true);
+      expect(tufts.at(-1)!.left).toBe(0);
+      // Nothing is gone before it has got there and opened its mouth.
+      const first = frames[tufts.findIndex(({ left }) => left < 1)].place;
+      expect(Math.hypot(tufts[0].x - first.x, tufts[0].z - first.z)).toBeLessThan(1.75);
+      expect(frames.filter(({ pose }, i) => i > 0 && pose.gape > 0.2 && frames[i - 1].pose.gape <= 0.2).length).toBe(6);
+    }
   });
 
   it('wakes up before eating', () => {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FUR_DENSITIES, FUR_LENGTHS, PATTERNS, type CoatSettings } from './coatSettings';
-import { FOOT_SKIN, LANDMARKS, NOSE_SKIN } from './guineaPigConfig';
+import { FOOT_SKIN, LANDMARKS, LIP_HALF, NOSE_SKIN } from './guineaPigConfig';
 import { ON_EAR } from './outfit';
 
 const SKIN_AREAS = [NOSE_SKIN, ...FOOT_SKIN];
@@ -118,7 +118,8 @@ vec3 alarmed(vec3 colour, vec3 p) {
 
 /**
  * The nostrils, and under them the little that shows of a guinea pig's mouth: a groove that
- * parts into two small curves. The photo's own mouth has lips, which are painted over with fur.
+ * parts into the line between the lips (see lipLine in guineaPigConfig.ts, where the skin is slit).
+ * The photo's own mouth has lips, which are painted over with fur.
  */
 vec3 muzzle(vec3 colour, vec3 fur, vec3 p) {
   float x = abs(p.x);
@@ -132,7 +133,8 @@ vec3 muzzle(vec3 colour, vec3 fur, vec3 p) {
   colour = mix(colour, skin, 1.0 - smoothstep(1.2, 2.1, length(nostril)));
   colour = mix(colour, dark, 0.85 * (1.0 - smoothstep(0.45, 1.1, length(nostril))));
   float groove = (1.0 - smoothstep(0.003, 0.011, x)) * smoothstep(-0.03, -0.06, p.y) * smoothstep(-0.155, -0.147, p.y);
-  float curve = -0.137 - 0.022 * sin(3.14159 * min(x / 0.088, 1.0));
+  float t = min(x / ${LIP_HALF}, 1.0);
+  float curve = -0.139 - 0.016 * sin(1.5708 * min(t / 0.55, 1.0)) + 0.006 * pow(max(0.0, (t - 0.55) / 0.45), 2.0);
   float mouth = (1.0 - smoothstep(0.004, 0.012, abs(p.y - curve))) * (1.0 - smoothstep(0.07, 0.095, x));
   return mix(colour, dark, 0.75 * max(0.7 * groove, mouth));
 }

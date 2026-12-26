@@ -1,4 +1,5 @@
 import crunchUrl from '../assets/sounds/crunch.wav?url';
+import grassUrl from '../assets/sounds/grass.wav?url';
 import purrUrl from '../assets/sounds/purr.wav?url';
 import wheekUrl from '../assets/sounds/wheek.wav?url';
 import type { Show } from '../behavior/fight';
@@ -12,14 +13,18 @@ import { sung } from './whistle';
 type Clip = [start: number, length: number];
 const WHEEKS: Clip[] = [[0, 1.96], [1.96, 1.71]];
 const SQUEAKS: Clip[] = [[3.69, 0.23], [3.94, 0.23]];
+const inARow = (...lengths: number[]) => lengths.map((length, i): Clip => [lengths.slice(0, i).reduce((sum, one) => sum + one, 0), length]);
 /** Three stretches of munching, bite by bite in the order they were taken. */
-const BITES: Clip[] = [0.17, 0.18, 0.22, 0.12, 0.11, 0.11, 0.12, 0.155, 0.14, 0.13, 0.17, 0.13].map((length, i, all) => [all.slice(0, i).reduce((sum, one) => sum + one, 0), length]);
+const BITES = inARow(0.17, 0.18, 0.22, 0.12, 0.11, 0.11, 0.12, 0.155, 0.14, 0.13, 0.17, 0.13);
+/** Grass is torn off four times, and then chewed. */
+const GRASS = inARow(0.15, 0.18, 0.2, 0.24, 0.17, 0.13, 0.11, 0.14, 0.11, 0.1, 0.12, 0.12, 0.13);
+const [RIPS, MUNCHES] = [GRASS.slice(0, 4), GRASS.slice(4)];
 
-const loadRecordings = () => Promise.all([wheekUrl, purrUrl, crunchUrl].map(async (url) => (await fetch(url)).arrayBuffer()));
+const loadRecordings = () => Promise.all([wheekUrl, purrUrl, crunchUrl, grassUrl].map(async (url) => (await fetch(url)).arrayBuffer()));
 
 /** Its voice and its chewing are recordings of real guinea pigs; the other small noises are made here. */
 async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffer[]>) {
-  const [wheek, purr, crunch] = await Promise.all((await recordings).map((data) => context.decodeAudioData(data)));
+  const [wheek, purr, crunch, grass] = await Promise.all((await recordings).map((data) => context.decodeAudioData(data)));
   const master = new GainNode(context, { gain: 0.6 });
   master.connect(context.destination);
   const rate = context.sampleRate;
@@ -159,6 +164,20 @@ async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffe
     wheek: (volume, pitch) => play(wheek, any(WHEEKS), 0.8 * volume, pitch),
     squeak: (volume, pitch) => play(wheek, any(SQUEAKS), 0.35 * volume, pitch),
     crunch: (volume) => play(crunch, BITES[bite++ % BITES.length], 0.7 * volume),
+    munch: (volume) => play(grass, MUNCHES[bite++ % MUNCHES.length], 0.45 * volume),
+    // It rustles, with a small bloop.
+    sprout(volume) {
+      tone(master, 'sine', [240, 620], 0.16 * volume, context.currentTime, 0.14);
+      for (let i = 0; i < 5; i++) puff('bandpass', 5200, vary(0.1, 0.4) * volume, 0.05, i * 0.03);
+    },
+    rip: (volume) => play(grass, any(RIPS), 0.6 * volume),
+    // The mirror goes up and comes down again.
+    shutter(volume) {
+      for (const after of [0, 0.075]) {
+        puff('highpass', 3800, 0.5 * volume, 0.022, after);
+        puff('bandpass', 1100, 0.6 * volume, 0.04, after + 0.004);
+      }
+    },
     sniff: (volume) => puff('bandpass', 4200, 0.035 * volume, 0.07),
     step: (volume) => puff('lowpass', 380, 0.3 * volume, 0.06),
   };

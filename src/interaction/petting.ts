@@ -20,6 +20,9 @@ export function createPetting(element: HTMLElement, camera: THREE.Camera, contro
   let touch: Contact | null = null;
   // Kept until the next frame, so a tap shorter than a frame is not lost.
   let tapped: Contact | null = null;
+  let choosing = false;
+  /** What the pointer went down on, while that only chooses. */
+  let aimed: { hit: Contact; x: number; y: number } | null = null;
 
   function pick(event: PointerEvent): Contact | null {
     const box = element.getBoundingClientRect();
@@ -28,6 +31,7 @@ export function createPetting(element: HTMLElement, camera: THREE.Camera, contro
     let nearest: Contact | null = null;
     let away = Infinity;
     for (const pet of pets) {
+      if (!pet.pig.object.visible) continue;
       const hit = pet.pig.pick(raycaster);
       if (hit && hit.away < away) [nearest, away] = [{ region: regionAt(hit.base), base: hit.base, at: hit.at, pet }, hit.away];
     }
@@ -41,6 +45,10 @@ export function createPetting(element: HTMLElement, camera: THREE.Camera, contro
       if (!event.isPrimary || event.button !== 0) return;
       const hit = pick(event);
       if (!hit) return;
+      if (choosing) {
+        aimed = { hit, x: event.clientX, y: event.clientY };
+        return;
+      }
       pettingId = event.pointerId;
       controls.enabled = false;
       element.setPointerCapture(event.pointerId);
@@ -55,6 +63,9 @@ export function createPetting(element: HTMLElement, camera: THREE.Camera, contro
   });
 
   const release = (event: PointerEvent) => {
+    // It was a tap and not a drag.
+    if (aimed && event.type === 'pointerup' && Math.hypot(event.clientX - aimed.x, event.clientY - aimed.y) < 6) tapped = aimed.hit;
+    aimed = null;
     if (event.pointerId !== pettingId) return;
     pettingId = null;
     pending = null;
@@ -64,6 +75,8 @@ export function createPetting(element: HTMLElement, camera: THREE.Camera, contro
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) element.addEventListener(type, release);
 
   return {
+    /** While pictures are taken, a tap only chooses one of them, and every drag turns the camera. */
+    chooseOnly: (on: boolean) => void (choosing = on),
     /** What is being touched right now. Call once per frame. */
     update(): Contact | null {
       if (pending) {

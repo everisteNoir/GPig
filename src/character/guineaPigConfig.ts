@@ -22,6 +22,18 @@ export const LANDMARKS = {
   groundY: -0.967,
 };
 
+/** Half as wide as its mouth is. */
+export const LIP_HALF = 0.088;
+/** How high the line between its lips runs at `x`: parted in the middle under the nose, then level to the corners. */
+export function lipLine(x: number): number {
+  const t = Math.min(1, Math.abs(x) / LIP_HALF);
+  return -0.139 - 0.016 * Math.sin((Math.PI / 2) * Math.min(1, t / 0.55)) + 0.006 * Math.max(0, (t - 0.55) / 0.45) ** 2;
+}
+/** Where the lower jaw hinges. */
+export const JAW_HINGE: Point = [0, -0.13, 0.82];
+/** The root of the tongue. */
+export const TONGUE_ROOT: Point = [0, -0.17, 0.95];
+
 /** Joints of one leg on the +X side, from the body down. Mirrored for the other side. */
 export const LEG_JOINTS = {
   front: { top: [0.4, -0.42, 0.5] as Point, middle: [0.43, -0.58, 0.39] as Point, paw: [0.43, -0.87, 0.55] as Point },

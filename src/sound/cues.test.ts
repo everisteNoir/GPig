@@ -10,7 +10,7 @@ const FRAME = 1 / 60;
 function listen(seconds: number, begin: (behavior: ReturnType<typeof createBehavior>) => void) {
   const behavior = createBehavior(SPACES.garden.pen, () => 0.5);
   const hear = createCues();
-  const heard: Record<Sound, number> = { snap: 0, wheek: 0, squeak: 0, crunch: 0, sniff: 0, step: 0 };
+  const heard: Record<Sound, number> = { snap: 0, wheek: 0, squeak: 0, crunch: 0, munch: 0, sprout: 0, rip: 0, sniff: 0, step: 0, shutter: 0 };
   begin(behavior);
   for (let t = 0; t < seconds; t += FRAME) {
     const { name, pose, meal } = behavior.update(FRAME, false);
@@ -51,6 +51,13 @@ describe('sounds', () => {
     expect(during('run', 3).step).toBeGreaterThan(8);
     expect(during('popcorn', 1.2).squeak).toBeGreaterThanOrEqual(2);
     expect(during('sniff', 2).sniff).toBeGreaterThan(5);
+  });
+
+  it('tears off every mouthful of the grass that has come up, and chews it', () => {
+    const heard = during('tuft', 14);
+    expect(heard.sprout).toBe(1);
+    expect(heard.rip).toBe(6);
+    expect(heard.munch).toBeGreaterThan(12);
   });
 
   it('is silent while it sleeps', () => {

@@ -146,6 +146,50 @@ fieldset {
   border: 0;
 }
 
+fieldset[hidden] {
+  display: none;
+}
+
+/* For the words in a picture. The browser fetches one only when it is used. */
+@font-face {
+  font-family: 'Mali';
+  src: url('./assets/fonts/mali.ttf');
+}
+
+@font-face {
+  font-family: 'Patrick Hand';
+  src: url('./assets/fonts/patrick-hand.ttf');
+}
+
+@font-face {
+  font-family: 'Caveat';
+  src: url('./assets/fonts/caveat.ttf');
+}
+
+@font-face {
+  font-family: 'Pacifico';
+  src: url('./assets/fonts/pacifico.ttf');
+}
+
+@font-face {
+  font-family: 'Anton';
+  src: url('./assets/fonts/anton.ttf');
+}
+
+@font-face {
+  font-family: 'Bangers';
+  src: url('./assets/fonts/bangers.ttf');
+}
+
+@font-face {
+  font-family: 'Press Start 2P';
+  src: url('./assets/fonts/press-start-2p.ttf');
+}
+
+#words > * {
+  width: 100%;
+}
+
 legend {
   padding: 0 0 0.25rem;
 }
@@ -188,6 +232,116 @@ input[type='color'] {
   font: inherit;
   color: inherit;
   cursor: pointer;
+}
+
+/* While pictures are taken there is nothing to play with, and the other way round. */
+.photo .play,
+body:not(.photo) .photo-only {
+  display: none;
+}
+
+#photo-take {
+  background: #4a3b2e;
+  color: #fffaf2;
+}
+
+#poses,
+#framing {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.pill {
+  padding: 0.25rem 0.6rem;
+  border: 1px solid #b59f86;
+  border-radius: 1rem;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.pill[aria-pressed='true'] {
+  border-color: #4a3b2e;
+  background: #4a3b2e;
+  color: #fffaf2;
+}
+
+.pill[hidden] {
+  display: none;
+}
+
+.drawer input[type='text'] {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #b59f86;
+  border-radius: 0.4rem;
+  font: inherit;
+}
+
+#viewfinder {
+  position: fixed;
+  border-radius: 2px;
+  /* What is not in the picture is dimmed. */
+  box-shadow: 0 0 0 100vmax rgb(40 32 26 / 45%);
+  pointer-events: none;
+}
+
+#flash {
+  position: fixed;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#flash.going {
+  animation: flash 0.45s ease-out;
+}
+
+@keyframes flash {
+  from {
+    opacity: 0.95;
+  }
+}
+
+#photo {
+  padding: 0.75rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: #fffaf2;
+  color: inherit;
+}
+
+#photo::backdrop {
+  background: rgb(40 32 26 / 60%);
+}
+
+#photo-image {
+  display: block;
+  max-width: min(80vw, 34rem);
+  max-height: 68vh;
+  margin-bottom: 0.75rem;
+}
+
+#photo .buttons > * {
+  flex: 1;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #b59f86;
+  border-radius: 0.5rem;
+  background: none;
+  font-size: 0.9rem;
+  text-align: center;
+  text-decoration: none;
+  color: inherit;
+}
+
+#photo .buttons > [hidden] {
+  display: none;
+}
+
+#photo #photo-save {
+  background: #4a3b2e;
+  color: #fffaf2;
 }
 
 @media (max-width: 960px) {

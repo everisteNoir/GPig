@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { shapePoint, type BodyShape } from './bodyShape';
-import { LANDMARKS, LEG_JOINTS, type Point } from './guineaPigConfig';
+import { JAW_HINGE, LANDMARKS, LEG_JOINTS, TONGUE_ROOT, type Point } from './guineaPigConfig';
 import { smoothstep } from './math';
 
 export const BONE_NAMES = [
@@ -9,6 +9,7 @@ export const BONE_NAMES = [
   'frontUpperRight', 'frontLowerRight', 'frontPawRight',
   'hindUpperLeft', 'hindLowerLeft', 'hindPawLeft',
   'hindUpperRight', 'hindLowerRight', 'hindPawRight',
+  'tongue',
 ] as const;
 
 export type BoneName = (typeof BONE_NAMES)[number];
@@ -34,7 +35,8 @@ const PIVOTS = {
   earLeft: LANDMARKS.earBases[0],
   earRight: LANDMARKS.earBases[1],
   nose: LANDMARKS.nose,
-  jaw: LANDMARKS.mouth,
+  jaw: JAW_HINGE,
+  tongue: TONGUE_ROOT,
 } as Partial<Record<BoneName, Point>> as Record<BoneName, Point>;
 for (const leg of LEGS) {
   const x = leg.side === 'Left' ? 1 : -1;
@@ -47,7 +49,7 @@ for (const leg of LEGS) {
 // The leg bones hang from the root: they are placed afresh in every pose. Only the upper ones,
 // which carry the flesh of the shoulder and haunch, stay with the body.
 const PARENTS = Object.fromEntries(BONE_NAMES.map((name) => [name, 'root'])) as Record<BoneName, BoneName | null>;
-Object.assign(PARENTS, { root: null, chest: 'hips', head: 'chest', earLeft: 'head', earRight: 'head', nose: 'head', jaw: 'head' });
+Object.assign(PARENTS, { root: null, chest: 'hips', head: 'chest', earLeft: 'head', earRight: 'head', nose: 'head', jaw: 'head', tongue: 'jaw' });
 for (const leg of LEGS) PARENTS[leg.upper] = leg.end === 'front' ? 'chest' : 'hips';
 
 /** How far down the lower leg it comes out of the body. */
@@ -105,6 +107,10 @@ export interface Pose {
   nose: number;
   /** Chewing, from -1 to 1. */
   chew: number;
+  /** Opens the mouth, up to 1 for a yawn. */
+  gape: number;
+  /** Puts the tongue out, from 0 to 1. */
+  tongue: number;
   /** Height of a jump. */
   hop: number;
   /** Turns the whole animal on the spot. */
@@ -141,7 +147,7 @@ export interface Pose {
 
 export const REST_POSE: Pose = {
   breath: 0, headYaw: 0, headPitch: 0, headRoll: 0, earLeft: 0, earRight: 0, pawLift: 0, wiggle: 0, nose: 0,
-  pawLiftRight: 0, chew: 0, hop: 0, turn: 0, rear: 0, stretch: 0, squash: 0, gaitSin: 0, gaitCos: 0, scratch: 0, stand: 0, long: 0,
+  pawLiftRight: 0, chew: 0, gape: 0, tongue: 0, hop: 0, turn: 0, rear: 0, stretch: 0, squash: 0, gaitSin: 0, gaitCos: 0, scratch: 0, stand: 0, long: 0,
   boundSin: 0, boundCos: 0, bend: 0, pitch: 0, fly: 0, flop: 0, flip: 0,
 };
 
@@ -194,6 +200,9 @@ const AIRBORNE = {
 
 /** Sitting up on its haunches: how far the hips tip back and move, and how the head and front paws make up for it. */
 const UPRIGHT = { hips: 0.75, up: 0.16, along: -0.32, head: 0.8, paws: { y: 0.05, z: -0.12, tilt: 0.9 } };
+
+/** How far the jaw drops in a yawn. */
+const GAPE = 0.8;
 
 const MIDDLE = 0.85;
 
@@ -272,7 +281,7 @@ export function applyPose(bones: Record<BoneName, THREE.Bone>, pose: Pose): void
   const upright = smoothstep(0.3, 1, pose.rear);
   const slim = 0.07 * pose.long + 0.04 * running + 0.11 * spread;
   const [wide, tall] = [1 + 0.05 * loaf - slim, 1 - slim];
-  const { hips, chest, head, nose, jaw, root } = bones;
+  const { hips, chest, head, nose, jaw, tongue, root } = bones;
   hips.scale.set(wide, tall, 1);
   hips.position.y += pose.stand * (pose.stand > 0 ? STAND_RISE : 0.08) - SIT_DEPTH;
   hips.position.y += 0.1 * running + 0.15 * at(0.6) + arch * 0.4 + 0.6 * Math.max(0, -pose.pitch);
@@ -291,10 +300,15 @@ export function applyPose(bones: Record<BoneName, THREE.Bone>, pose: Pose): void
   head.rotation.set(pose.headPitch - 0.8 * (pitch + arch) + UPRIGHT.head * upright, pose.headYaw + 0.6 * pose.bend, pose.headRoll + pose.flop * 0.12);
   bones.earLeft.rotation.z = -pose.earLeft;
   bones.earRight.rotation.z = pose.earRight;
-  nose.position.y += pose.nose * 0.012;
+  // The nose is drawn up, and the lips in at the sides, as the mouth opens.
+  nose.position.y += pose.nose * 0.012 + pose.gape * 0.03;
   nose.scale.set(1 + pose.nose * 0.06, 1 - pose.nose * 0.06, 1);
   jaw.position.y -= Math.max(0, pose.chew) * 0.024;
   jaw.position.x += pose.chew * 0.016;
+  jaw.rotation.x = pose.gape * GAPE;
+  jaw.scale.x = 1 - 0.2 * pose.gape;
+  tongue.scale.z = 1 + 0.75 * pose.tongue;
+  tongue.rotation.x = 0.12 * pose.tongue;
 
   // Over backwards about a point this high above the floor.
   const over = MIDDLE * Math.sin(pose.flip);

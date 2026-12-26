@@ -293,7 +293,7 @@ export const garden: Space = {
   name: 'Garden',
   pen,
   mood: {
-    sky: 'linear-gradient(#a8d5ee, #e6f1e2 var(--horizon))',
+    sky: [['#a8d5ee'], ['#e6f1e2', 0]],
     haze: 0xe6f1e2,
     fog: [13, 39],
     ambient: [0xfff6ea, 0x8a7f5e, 1.7],

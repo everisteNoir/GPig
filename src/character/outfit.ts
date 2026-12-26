@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  createDisguise, createDonut, createFriedEgg, createGooglyEyes, createHeartGlasses, createPropellerCap, createRubberDuck,
-  createSantaHat, createScarf, createSiren, createSunglasses, createTrafficCone, createWatermelon, createWing, NECK, painted, WAIST, type Accessory,
+  createBeret, createBowTie, createCatEyeGlasses, createCrown, createDisguise, createDonut, createFriedEgg, createGoldChain, createGooglyEyes,
+  createGraduationCap, createHeadphones, createHeartGlasses, createLeafHat, createLollipop, createOfficeTie, createPearls, createPixelShades,
+  createPropellerCap, createRose, createRoundGlasses, createRubberDuck, createSantaHat, createScarf, createScholarGlasses, createSiren,
+  createSkiGoggles, createStraw, createSunglasses, createTrafficCone, createWatermelon, createWing, NECK, painted, WAIST, type Accessory, type Spectacles,
 } from './accessories';
-import { shapePoint, type BodyShape } from './bodyShape';
+import { shapePoint, shapePositions, type BodyShape } from './bodyShape';
 import type { Coat } from './coat';
 import { LANDMARKS, type Point } from './guineaPigConfig';
 import type { BoneName } from './rig';
@@ -13,17 +15,27 @@ import type { SoftBody } from './softBody';
 export const HATS = {
   none: 'None', santa: 'Santa hat', cape: 'Hamster cape', propeller: 'Propeller cap', egg: 'Fried egg',
   watermelon: 'Watermelon helmet', cone: 'Traffic cone', duck: 'Rubber duck', siren: 'Alarm light',
+  crown: 'Crown', graduation: 'Graduation cap', beret: 'Beret', leaf: 'Nón lá', headphones: 'Headphones',
 } as const;
-export const GLASSES = { none: 'None', sun: 'Sunglasses', hearts: 'Heart glasses', disguise: 'Disguise', googly: 'Googly eyes' } as const;
-export const EXTRAS = { none: 'None', scarf: 'Winter scarf', donut: 'Donut ring', wings: 'Angel wings' } as const;
+export const GLASSES = {
+  none: 'None', sun: 'Sunglasses', hearts: 'Heart glasses', disguise: 'Disguise', googly: 'Googly eyes',
+  scholar: 'Scholar glasses', round: 'Round metal glasses', pixel: 'Pixel shades', cat: 'Cat-eye glasses', ski: 'Ski goggles',
+} as const;
+export const EXTRAS = {
+  none: 'None', scarf: 'Winter scarf', donut: 'Donut ring', wings: 'Angel wings',
+  chain: 'Gold chain', bow: 'Bow tie', pearls: 'Pearls', tie: 'Office tie',
+} as const;
+export const MOUTHS = { none: 'None', rose: 'Rose', lollipop: 'Lollipop', straw: 'Straw' } as const;
 export interface Outfit {
   /** What it wears on its head. The cape has a hood, so it cannot go with a hat. */
   hat: keyof typeof HATS;
   glasses: keyof typeof GLASSES;
   /** What it wears round its body. */
   extra: keyof typeof EXTRAS;
+  /** What it holds between its lips. */
+  mouth: keyof typeof MOUTHS;
 }
-export const NO_OUTFIT: Outfit = { hat: 'none', glasses: 'none', extra: 'none' };
+export const NO_OUTFIT: Outfit = { hat: 'none', glasses: 'none', extra: 'none', mouth: 'none' };
 
 /** Reads a saved outfit; anything missing or unknown is left off. */
 export function parseOutfit(json: string | null): Outfit {
@@ -31,7 +43,7 @@ export function parseOutfit(json: string | null): Outfit {
     const saved = JSON.parse(json ?? '') as Record<string, unknown>;
     const known = <T extends object>(names: T, value: unknown) => (typeof value === 'string' && Object.hasOwn(names, value) ? value : 'none') as keyof T;
     // There used to be only sunglasses, on or off.
-    return { hat: known(HATS, saved.hat), glasses: saved.glasses === true ? 'sun' : known(GLASSES, saved.glasses), extra: known(EXTRAS, saved.extra) };
+    return { hat: known(HATS, saved.hat), glasses: saved.glasses === true ? 'sun' : known(GLASSES, saved.glasses), extra: known(EXTRAS, saved.extra), mouth: known(MOUTHS, saved.mouth) };
   } catch {
     return { ...NO_OUTFIT };
   }
@@ -48,6 +60,11 @@ float capeEdge(vec3 p) {
   return min(face, hem);
 }
 `;
+
+/** The middle of its neck, about which a necklace turns. */
+const THROAT: Point = [0, 0.15, 0.3];
+/** Between its lips, where it holds things. */
+const LIPS: Point = [0, -0.155, 1.24];
 
 /** What the real ears take up, which is cut out under the hood and patched over. */
 const [EAR_X, EAR_Y, EAR_Z] = LANDMARKS.earCenters[0];
@@ -125,18 +142,35 @@ function createCape(mesh: THREE.SkinnedMesh, coat: Coat, softBody: SoftBody, uBr
   return cape;
 }
 
-/** Something made of cloth or rubber: the loose part of it hangs on a spring in the world, and is late for everything. */
-function createLoose({ geometry, tip }: Accessory, reach: number, shine = 0) {
+/**
+ * Something made of cloth or rubber: the loose part of it hangs on a spring in the world, and is late for everything.
+ * What is made to hang near the floor comes to lie on it, given where that is.
+ */
+function createLoose({ geometry, tip, knot }: Accessory, reach: number, shine = 0, floor?: { value: number }) {
   const uTip = { value: new THREE.Vector3() };
   const material = shine
     ? new THREE.MeshPhongMaterial({ vertexColors: true, shininess: shine, specular: 0x8890a0, side: THREE.DoubleSide })
     : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTip = uTip;
+    Object.assign(shader.uniforms, { uTip, uFloor: floor });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float sway;\nuniform vec3 uTip;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += uTip * sway;');
+    if (!floor) return;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uFloor;')
+      .replace(
+        '#include <project_vertex>',
+        `vec4 laid = modelMatrix * vec4(transformed, 1.0);
+        float under = max(0.0, uFloor + 0.02 - laid.y);
+        // As far as it would reach into the floor, it lies out in front instead.
+        laid.xyz += vec3(0.0, under, 0.0) + normalize(vec3(modelMatrix[2].x, 0.0, modelMatrix[2].z) + 1e-5) * under;
+        vec4 mvPosition = viewMatrix * laid;
+        gl_Position = projectionMatrix * mvPosition;`,
+      );
   };
+  // three.js tells programs apart by the source of the function above, which is the same for both kinds.
+  material.customProgramCacheKey = () => (floor ? 'loose, near the floor' : 'loose');
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
   const rest = new THREE.Vector3();
@@ -144,12 +178,20 @@ function createLoose({ geometry, tip }: Accessory, reach: number, shine = 0) {
   const speed = new THREE.Vector3();
   const pull = new THREE.Vector3();
   const turn = new THREE.Quaternion();
+  const dangle = new THREE.Vector3();
   return {
     mesh,
     update(dt: number) {
       if (!mesh.visible) return;
       mesh.updateWorldMatrix(true, false);
       rest.copy(tip).applyMatrix4(mesh.matrixWorld);
+      dangle.copy(rest);
+      if (knot) {
+        // Straight down, but out a little when it stands up, over its belly.
+        pull.set(0, -1, 0).applyQuaternion(mesh.getWorldQuaternion(turn)).multiplyScalar(0.35).y -= 1;
+        rest.copy(knot).applyMatrix4(mesh.matrixWorld).addScaledVector(pull.normalize(), knot.distanceTo(tip));
+      }
+      dangle.subVectors(rest, dangle);
       if (!(at.distanceTo(rest) < 1)) {
         at.copy(rest);
         speed.set(0, 0, 0);
@@ -160,7 +202,25 @@ function createLoose({ geometry, tip }: Accessory, reach: number, shine = 0) {
         speed.addScaledVector(pull, dt / steps);
         at.addScaledVector(speed, dt / steps);
       }
-      uTip.value.copy(at).sub(rest).clampLength(0, reach).applyQuaternion(mesh.getWorldQuaternion(turn).invert());
+      uTip.value.copy(at).sub(rest).clampLength(0, reach).add(dangle).applyQuaternion(mesh.getWorldQuaternion(turn).invert());
+    },
+  };
+}
+
+type Loose = ReturnType<typeof createLoose>;
+
+/** Things of which it wears one at a time. Each is only made once it is put on, as it never wears most of them. */
+function createDrawer(parent: THREE.Object3D, makers: Record<string, () => Loose>) {
+  const made = new Map<string, Loose>();
+  return {
+    made,
+    show(name: string) {
+      if (!made.has(name) && Object.hasOwn(makers, name)) {
+        const one = makers[name]();
+        made.set(name, one);
+        parent.add(one.mesh);
+      }
+      for (const [other, { mesh }] of made) mesh.visible = other === name;
     },
   };
 }
@@ -171,48 +231,110 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
   const cloth = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   // All of it is made in the original model's space, then hung on the head.
   const onHead = new THREE.Group();
-  const { cap, propeller, height } = createPropellerCap();
-  const siren = createSiren();
-  const place = (loose: ReturnType<typeof createLoose>, y: number, z: number, [x, turn, lean]: Point) => {
+  /** How far each hat is up on the head it was made for. */
+  const heights = new Map<THREE.Object3D, number>();
+  const place = (loose: Loose, y: number, z: number, [x, turn, lean]: Point) => {
     loose.mesh.position.set(0, y, z);
     loose.mesh.rotation.set(x, turn, lean);
+    heights.set(loose.mesh, y);
     return loose;
   };
-  const hats = {
-    santa: place(createLoose(createSantaHat(), 0.26), 0.7, 0.55, [0.12, 0, -0.1]),
-    propeller: place(createLoose(cap, 0), 0.63, 0.56, [0.12, 0, -0.06]),
-    egg: place(createLoose(createFriedEgg(), 0.09, 60), 0.73, 0.55, [0.14, 0.5, 0]),
-    watermelon: place(createLoose(createWatermelon(), 0, 30), 0.6, 0.5, [-0.05, 0, 0]),
-    cone: place(createLoose(createTrafficCone(), 0.2), 0.74, 0.54, [0.08, 0.35, -0.12]),
-    duck: place(createLoose(createRubberDuck(), 0.16, 50), 0.7, 0.55, [0.06, 0, 0.05]),
-    siren: place(createLoose(siren.socket, 0, 40), 0.69, 0.55, [0.08, 0, 0]),
-  };
-  const rotor = new THREE.Mesh(propeller, cloth);
-  rotor.position.y = height;
-  hats.propeller.mesh.add(rotor);
+  // The propeller, and the light of the alarm, turn by themselves.
+  const rotor = new THREE.Group();
+  const beams = new THREE.Group();
   const lamp = new THREE.MeshPhongMaterial({ color: 0xc4100c, emissive: 0xff1408, shininess: 90, specular: 0xffb0a0, transparent: true, opacity: 0.8 });
-  const dome = new THREE.Mesh(siren.dome, lamp);
-  const beams = new THREE.Mesh(siren.beams, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }));
-  dome.renderOrder = 11;
-  beams.renderOrder = 12;
-  hats.siren.mesh.add(dome, beams);
-  const glasses = {
-    sun: createLoose(createSunglasses(), 0, 90),
-    hearts: createLoose(createHeartGlasses(), 0, 90),
-    disguise: createLoose(createDisguise(), 0, 12),
-    googly: createLoose(createGooglyEyes(), 0.085, 90),
+  const hats = createDrawer(onHead, {
+    santa: () => place(createLoose(createSantaHat(), 0.26), 0.7, 0.55, [0.12, 0, -0.1]),
+    propeller() {
+      const { cap, propeller, height } = createPropellerCap();
+      const hat = place(createLoose(cap, 0), 0.63, 0.56, [0.12, 0, -0.06]);
+      rotor.position.y = height;
+      hat.mesh.add(rotor.add(new THREE.Mesh(propeller, cloth)));
+      return hat;
+    },
+    egg: () => place(createLoose(createFriedEgg(), 0.09, 60), 0.73, 0.55, [0.14, 0.5, 0]),
+    watermelon: () => place(createLoose(createWatermelon(), 0, 30), 0.6, 0.5, [-0.05, 0, 0]),
+    cone: () => place(createLoose(createTrafficCone(), 0.2), 0.74, 0.54, [0.08, 0.35, -0.12]),
+    duck: () => place(createLoose(createRubberDuck(), 0.16, 50), 0.7, 0.55, [0.06, 0, 0.05]),
+    siren() {
+      const siren = createSiren();
+      const hat = place(createLoose(siren.socket, 0, 40), 0.69, 0.55, [0.08, 0, 0]);
+      const dome = new THREE.Mesh(siren.dome, lamp);
+      const light = new THREE.Mesh(siren.beams, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+      dome.renderOrder = 11;
+      light.renderOrder = 12;
+      hat.mesh.add(dome, beams.add(light));
+      return hat;
+    },
+    crown: () => place(createLoose(createCrown(), 0, 70), 0.68, 0.55, [0.1, 0, -0.08]),
+    graduation: () => place(createLoose(createGraduationCap(), 0.12), 0.64, 0.54, [0.1, 0.5, -0.05]),
+    beret: () => place(createLoose(createBeret(), 0), 0.68, 0.55, [0.1, 0, -0.16]),
+    leaf: () => place(createLoose(createLeafHat(), 0), 0.69, 0.52, [0.08, 0, 0]),
+    headphones: () => place(createLoose(createHeadphones(), 0, 40), 0, 0.6, [0, 0, 0]),
+  });
+  const spectacles = ({ frame, lenses }: Spectacles, shine: number) => {
+    const pair = createLoose(frame, 0, shine);
+    const glass = new THREE.Mesh(lenses, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    // After the fur, which can be seen through them.
+    glass.renderOrder = 11;
+    pair.mesh.add(glass);
+    // They sit further out, clear of the fur beside the nose, and low enough to look through.
+    pair.mesh.position.set(0, -0.03, 0.05);
+    return pair;
   };
+  const glasses = createDrawer(onHead, {
+    sun: () => createLoose(createSunglasses(), 0, 90),
+    hearts: () => createLoose(createHeartGlasses(), 0, 90),
+    disguise: () => createLoose(createDisguise(), 0, 12),
+    googly: () => createLoose(createGooglyEyes(), 0.085, 90),
+    scholar: () => spectacles(createScholarGlasses(), 160),
+    round: () => spectacles(createRoundGlasses(), 90),
+    pixel: () => createLoose(createPixelShades(), 0),
+    cat: () => spectacles(createCatEyeGlasses(), 90),
+    ski: () => createLoose(createSkiGoggles(), 0, 110),
+  });
   const [hood, patches] = createHood().map((geometry) => new THREE.Mesh(geometry, cloth));
-  onHead.add(hood, patches, ...[...Object.values(hats), ...Object.values(glasses)].map((loose) => loose.mesh));
+  heights.set(hood, 0);
+  onHead.add(hood, patches);
   bones.head.add(onHead);
+  // What it holds between its lips goes up and down with its lower jaw.
+  const lips = new THREE.Group();
+  const held = createDrawer(lips, {
+    rose: () => createLoose(createRose(), 0),
+    lollipop: () => createLoose(createLollipop(), 0, 60),
+    straw: () => createLoose(createStraw(), 0.12),
+  });
+  bones.jaw.add(lips);
   const cape = createCape(mesh, coat, softBody, uBreeze);
   mesh.add(cape);
 
   // The rest goes round its middle, its neck and on its back.
-  const donut = createLoose(createDonut(), 0, 40);
-  bones.hips.add(donut.mesh);
-  const scarf = createLoose(createScarf(), 0.24);
-  bones.chest.add(scarf.mesh);
+  const round = createDrawer(bones.hips, { donut: () => createLoose(createDonut(), 0, 40) });
+  const scarves = createDrawer(bones.chest, { scarf: () => createLoose(createScarf(), 0.24) });
+  const uFloor = { value: 0 };
+  /** How to lay each of the necklaces on a body of another shape. */
+  const lay = new Map<THREE.Object3D, (shape: BodyShape) => void>();
+  const necklace = (made: Accessory, reach: number, shine: number) => {
+    const loose = createLoose(made, reach, shine, uFloor);
+    const position = made.geometry.getAttribute('position');
+    const base = position.array.slice() as Float32Array;
+    const points = [made.tip, ...(made.knot ? [made.knot] : [])].map((point) => ({ point, from: point.toArray() }));
+    lay.set(loose.mesh, (shape) => {
+      position.array.set(shapePositions(base, shape));
+      position.needsUpdate = true;
+      for (const { point, from } of points) point.set(...shapePoint(from, shape));
+    });
+    return loose;
+  };
+  // It turns about the middle of the neck, partly along with the head.
+  const throat = new THREE.Group();
+  bones.chest.add(throat);
+  const necks = createDrawer(throat, {
+    chain: () => necklace(createGoldChain(), 0.12, 100),
+    bow: () => necklace(createBowTie(), 0, 0),
+    pearls: () => necklace(createPearls(), 0, 120),
+    tie: () => necklace(createOfficeTie(), 0.16, 0),
+  });
   const back = new THREE.Group();
   const wing = createWing();
   const wings = [1, -1].map((side) => {
@@ -224,25 +346,12 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
     return { side, one };
   });
   bones.chest.add(back);
-  const loose = [...Object.values(hats), ...Object.values(glasses), donut, scarf];
+  const drawers = [hats, glasses, round, scarves, necks, held];
 
   let lift = 0;
   let flap = 0;
   let sweep = 0;
 
-  const wear = (outfit: Outfit) => {
-    for (const [name, { mesh: hat }] of Object.entries(hats)) hat.visible = outfit.hat === name;
-    for (const [name, { mesh: pair }] of Object.entries(glasses)) pair.visible = outfit.glasses === name;
-    hood.visible = patches.visible = cape.visible = outfit.hat === 'cape';
-    donut.mesh.visible = outfit.extra === 'donut';
-    scarf.mesh.visible = outfit.extra === 'scarf';
-    back.visible = outfit.extra === 'wings';
-    coat.furUniforms.uDressed.value = outfit.hat === 'cape' ? 1 : 0;
-    coat.alarm.set(0, 0, 0);
-  };
-  wear(NO_OUTFIT);
-
-  const onTop = [...Object.values(hats).map((hat) => hat.mesh), hood].map((mesh) => ({ mesh, y: mesh.position.y }));
   /** Puts a ring that was made for the original body round the body it has now. */
   const encircle = (ring: THREE.Object3D, { x, y, z }: { x: number; y: number; z: number }, shape: BodyShape, bone: THREE.Bone) => {
     const [side, top, bottom] = ([[x, 0, z], [0, y, z], [0, -y, z]] as Point[]).map((point) => shapePoint(point, shape));
@@ -250,31 +359,63 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
     ring.position.set(0, (top[1] + bottom[1]) / 2, side[2]).sub(bone.userData.pivot as THREE.Vector3);
   };
 
+  let body: { shape: BodyShape; headPivot: THREE.Vector3 } | null = null;
+  /** Makes all that has been put on so far fit the body. */
+  const alter = () => {
+    if (!body) return;
+    const { shape, headPivot } = body;
+    // The face keeps its shape and only moves along with a longer body.
+    const [, , z] = shapePoint(LANDMARKS.nose, shape);
+    onHead.position.set(0, 0, z - LANDMARKS.nose[2] + 0.12 * shape.face).sub(headPivot);
+    // A silly face has a higher forehead, lower ears, and its eyes are further apart.
+    patches.position.y = -0.1 * shape.face;
+    patches.scale.x = 1 + 0.18 * shape.face;
+    for (const [hat, y] of heights) hat.position.y = y + 0.1 * shape.face;
+    for (const { mesh: pair } of glasses.made.values()) pair.scale.set(1 + 0.34 * shape.face, 1 + 0.12 * shape.face, 1);
+    for (const { mesh: ring } of round.made.values()) encircle(ring, WAIST, shape, bones.hips);
+    for (const { mesh: ring } of scarves.made.values()) encircle(ring, NECK, shape, bones.chest);
+    for (const { mesh: ring } of necks.made.values()) {
+      if (ring.visible) lay.get(ring)!(shape);
+      ring.position.set(...shapePoint(THROAT, shape)).negate();
+    }
+    throat.position.set(...shapePoint(THROAT, shape)).sub(bones.chest.userData.pivot as THREE.Vector3);
+    back.position.set(...shapePoint([0, 0.66, 0.02], shape)).sub(bones.chest.userData.pivot as THREE.Vector3);
+    lips.position.set(...shapePoint(LIPS, shape)).sub(bones.jaw.userData.pivot as THREE.Vector3);
+  };
+  const wear = (outfit: Outfit) => {
+    hats.show(outfit.hat);
+    glasses.show(outfit.glasses);
+    round.show(outfit.extra);
+    scarves.show(outfit.extra);
+    necks.show(outfit.extra);
+    held.show(outfit.mouth);
+    hood.visible = patches.visible = cape.visible = outfit.hat === 'cape';
+    back.visible = outfit.extra === 'wings';
+    coat.furUniforms.uDressed.value = outfit.hat === 'cape' ? 1 : 0;
+    coat.alarm.set(0, 0, 0);
+    alter();
+  };
+  wear(NO_OUTFIT);
+
   return {
     wear,
     fit(shape: BodyShape, headPivot: THREE.Vector3) {
-      // The face keeps its shape and only moves along with a longer body.
-      const [, , z] = shapePoint(LANDMARKS.nose, shape);
-      onHead.position.set(0, 0, z - LANDMARKS.nose[2] + 0.12 * shape.face).sub(headPivot);
-      // A silly face has a higher forehead, lower ears, and its eyes are further apart.
-      patches.position.y = -0.1 * shape.face;
-      patches.scale.x = 1 + 0.18 * shape.face;
-      for (const { mesh: hat, y } of onTop) hat.position.y = y + 0.1 * shape.face;
-      for (const { mesh: pair } of Object.values(glasses)) pair.scale.set(1 + 0.34 * shape.face, 1 + 0.12 * shape.face, 1);
-      encircle(donut.mesh, WAIST, shape, bones.hips);
-      encircle(scarf.mesh, NECK, shape, bones.chest);
-      back.position.set(...shapePoint([0, 0.66, 0.02], shape)).sub(bones.chest.userData.pivot as THREE.Vector3);
+      body = { shape, headPivot };
+      alter();
     },
-    /** Call every frame. `forward` is how fast it goes, `up` how far its belly has swung up. */
-    update(dt: number, forward: number, up: number) {
+    /** Call every frame. `forward` is how fast it goes, `up` how far its belly has swung up, and `eating` whether its mouth is needed. */
+    update(dt: number, forward: number, up: number, eating: boolean) {
+      lips.scale.setScalar(Math.max(0.001, lips.scale.x + ((eating ? 0 : 1) - lips.scale.x) * (1 - Math.exp(-14 * dt))));
+      lips.visible = lips.scale.x > 0.05;
+      uFloor.value = mesh.parent!.position.y + LANDMARKS.groundY;
       const flying = Math.min(1, forward / 4.8);
       if (cape.visible) {
         lift += (0.1 * flying - lift) * (1 - Math.exp(-5 * dt));
         uBreeze.value.set(lift + 0.9 * up, 0.7 * lift, uBreeze.value.z + dt);
       }
       // Both turn lazily at rest and in earnest on a run.
-      if (hats.propeller.mesh.visible) rotor.rotation.y += dt * (1.5 + 32 * flying);
-      if (hats.siren.mesh.visible) {
+      if (hats.made.get('propeller')?.mesh.visible) rotor.rotation.y += dt * (1.5 + 32 * flying);
+      if (hats.made.get('siren')?.mesh.visible) {
         sweep += dt * 7;
         beams.rotation.y = sweep;
         // Two beams go round, so the light passes any one spot twice in a turn.
@@ -286,7 +427,9 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
         flap += dt * (1.6 + 24 * flying);
         for (const { side, one } of wings) one.rotation.set(0.1, side * (0.75 - 0.25 * flying), side * ((0.1 + 0.4 * flying) * Math.sin(flap) - 0.05 + 0.12 * flying));
       }
-      for (const one of loose) one.update(dt);
+      // Standing up, it holds its head level, and its neck bends more than half the way.
+      throat.rotation.set(0.6 * bones.head.rotation.x, 0.4 * bones.head.rotation.y, 0.4 * bones.head.rotation.z);
+      for (const { made } of drawers) for (const one of made.values()) one.update(dt);
     },
   };
 }

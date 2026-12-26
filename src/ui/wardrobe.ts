@@ -1,11 +1,11 @@
-import { EXTRAS, GLASSES, HATS, type Outfit } from '../character/outfit';
+import { EXTRAS, GLASSES, HATS, MOUTHS, type Outfit } from '../character/outfit';
 import type { Pet } from '../pet';
 import { saveOutfit } from '../storage/settingsStore';
 
 /** Connects the clothes in the appearance panel to a guinea pig: the one that was last given to the function it returns. */
 export function setupWardrobe(pet: Pet): (next: Pet) => void {
   const message = document.querySelector<HTMLOutputElement>('#message')!;
-  const shows = Object.entries({ hat: HATS, glasses: GLASSES, extra: EXTRAS }).map(([part, names]) => {
+  const shows = Object.entries({ hat: HATS, glasses: GLASSES, extra: EXTRAS, mouth: MOUTHS }).map(([part, names]) => {
     const select = document.querySelector<HTMLSelectElement>(`#${part}`)!;
     for (const [value, name] of Object.entries(names)) select.add(new Option(name, value));
     const show = () => (select.value = pet.outfit[part as keyof Outfit]);

@@ -266,7 +266,7 @@ export const snowCamp: Space = {
   name: 'Snow camp',
   pen,
   mood: {
-    sky: 'linear-gradient(#7f90bb, #cfcfe0 var(--horizon))',
+    sky: [['#7f90bb'], ['#cfcfe0', 0]],
     haze: 0xcfcfe0,
     fog: [6, 31],
     ambient: [0xdde4ff, 0xb9bfd8, 1.75],

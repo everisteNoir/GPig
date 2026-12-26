@@ -28,6 +28,10 @@ export function createPointer(scene: THREE.Scene) {
 
   return {
     show: () => void (left = SHOWN),
+    hide() {
+      left = 0;
+      arrow.visible = false;
+    },
     /** Call every frame. */
     update(dt: number, { x, y = 0, z }: Spot, camera: THREE.Camera) {
       left = Math.max(0, left - dt);
