@@ -1,6 +1,7 @@
 import { smoothstep } from '../character/math';
 import type { Action, Frame } from './behavior';
 import { punchOf, type Meme } from './memes';
+import { tugPunch } from './play';
 
 /**
  * Seconds into a squabble: they butt heads, one and then the other; then there is only a cloud
@@ -14,7 +15,7 @@ export const FIGHT = {
   length: 6.4,
 };
 /** Something with a noise and a camera of its own. */
-export type Show = Meme | 'fight';
+export type Show = Meme | 'fight' | 'tug' | 'train';
 
 const wave = (t: number, perSecond: number) => Math.sin(t * perSecond * Math.PI * 2);
 const between = (t: number, from: number, to: number, soft: number) => smoothstep(from, from + soft, t) * (1 - smoothstep(to - soft, to, t));
@@ -53,5 +54,8 @@ export function fighting({ t, side }: Action): Frame {
 }
 
 /** How far the picture zooms in, `t` seconds into a show: it shakes with every blow. */
-export const zoomOf = (show: Show, t: number) =>
-  show === 'fight' ? [...FIGHT.butts, ...FIGHT.blows].reduce((sum, at) => sum + (t > at ? 0.07 * Math.exp(-14 * (t - at)) : 0), 0) : punchOf(show, t);
+export function zoomOf(show: Show, t: number): number {
+  if (show === 'tug') return tugPunch(t);
+  if (show === 'train') return 0;
+  return show === 'fight' ? [...FIGHT.butts, ...FIGHT.blows].reduce((sum, at) => sum + (t > at ? 0.07 * Math.exp(-14 * (t - at)) : 0), 0) : punchOf(show, t);
+}

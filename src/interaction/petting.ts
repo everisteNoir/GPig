@@ -75,7 +75,7 @@ export function createPetting(element: HTMLElement, camera: THREE.Camera, contro
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) element.addEventListener(type, release);
 
   return {
-    /** While pictures are taken, a tap only chooses one of them, and every drag turns the camera. */
+    /** While pictures are taken or oranges stacked, a tap only chooses one of them, and every drag turns the camera. */
     chooseOnly: (on: boolean) => void (choosing = on),
     /** What is being touched right now. Call once per frame. */
     update(): Contact | null {

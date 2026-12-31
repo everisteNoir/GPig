@@ -24,6 +24,9 @@
       <select id="song" class="panel toggle play" aria-label="Sing" disabled>
         <option value="">Sing…</option>
       </select>
+      <select id="game" class="panel toggle play" aria-label="Play with them" disabled>
+        <option value="">Play…</option>
+      </select>
       <button id="photo-toggle" class="panel toggle play" type="button" aria-label="Take a photo: everything stands still" disabled>Photo</button>
       <button id="body-toggle" class="panel toggle" type="button" data-panel="body-shape" aria-controls="body-shape" aria-expanded="false" disabled>
         Body
@@ -38,6 +41,10 @@
       <button id="photo-take" class="panel toggle photo-only" type="button">Take photo</button>
       <button id="photo-done" class="panel toggle photo-only" type="button">Done</button>
     </nav>
+    <div id="toy" class="panel play" hidden>
+      <span id="toy-hint" role="status"></span>
+      <button id="toy-away" type="button">Put away</button>
+    </div>
     <aside id="body-shape" class="panel drawer" aria-label="Body shape" hidden>
       <p>Touch a guinea pig to choose it.</p>
       <div id="sliders"></div>

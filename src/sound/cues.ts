@@ -2,7 +2,7 @@ import type { Meal } from '../behavior/behavior';
 import { BOUNDING, type Pose } from '../character/rig';
 import type { Region } from '../interaction/regions';
 
-export type Sound = 'snap' | 'wheek' | 'squeak' | 'crunch' | 'munch' | 'sprout' | 'rip' | 'sniff' | 'step' | 'shutter';
+export type Sound = 'snap' | 'wheek' | 'squeak' | 'crunch' | 'munch' | 'sprout' | 'rip' | 'sniff' | 'step' | 'shutter' | 'bounce' | 'plop';
 
 export interface Cue {
   sound: Sound;
@@ -56,7 +56,8 @@ export function createCues(slow = 0) {
     const torn = grows !== undefined && grew !== undefined && grows.left < grew.left;
     if (torn && !tearing) cues.push({ sound: 'rip', volume: 1 });
     tearing = torn;
-    if (now.behavior === 'perk' && before?.behavior !== 'perk') whistle = HEARS_AFTER + slow;
+    // It has seen something good, or heard it.
+    if ((now.behavior === 'perk' || now.behavior === 'follow') && before?.behavior !== now.behavior) whistle = HEARS_AFTER + slow;
     whistle -= dt;
     if (whistle <= 0) {
       whistle = Infinity;

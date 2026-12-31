@@ -397,8 +397,26 @@ export function createOutfit(mesh: THREE.SkinnedMesh, bones: Record<BoneName, TH
   };
   wear(NO_OUTFIT);
 
+  /** How high its head is with whatever it wears on it, in the space of the original model. */
+  const top = () => {
+    const hat = [...hats.made.values()].find(({ mesh: one }) => one.visible)?.mesh;
+    if (!hat) return (hood.visible ? 0.76 : 0.73) + 0.1 * (body?.shape.face ?? 0);
+    let high = 0;
+    hat.traverse((part) => {
+      if (!(part instanceof THREE.Mesh) || part.material.transparent) return;
+      part.geometry.boundingBox ?? part.geometry.computeBoundingBox();
+      high = Math.max(high, part.geometry.boundingBox.max.y + (part === hat ? 0 : part.parent!.position.y));
+    });
+    return hat.position.y + high;
+  };
+
   return {
     wear,
+    /** The top of its head, or of its hat, in the world: where that is and which way is up. */
+    crown(target: THREE.Matrix4) {
+      onHead.updateWorldMatrix(true, false);
+      return target.makeTranslation(0, top(), 0.53).premultiply(onHead.matrixWorld);
+    },
     fit(shape: BodyShape, headPivot: THREE.Vector3) {
       body = { shape, headPivot };
       alter();

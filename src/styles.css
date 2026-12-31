@@ -61,7 +61,8 @@ body {
 
 /* As wide as their first line, not as their longest one. */
 #meme,
-#song {
+#song,
+#game {
   width: 6.2rem;
 }
 
@@ -76,6 +77,30 @@ body {
 .toggle:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+#toy {
+  top: 1rem;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  box-sizing: border-box;
+  transform: translateX(-50%);
+}
+
+#toy[hidden],
+.photo #toy {
+  display: none;
+}
+
+#toy-away {
+  flex: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
 }
 
 .drawer {
