@@ -10,7 +10,7 @@ const FRAME = 1 / 60;
 function listen(seconds: number, begin: (behavior: ReturnType<typeof createBehavior>) => void) {
   const behavior = createBehavior(SPACES.garden.pen, () => 0.5);
   const hear = createCues();
-  const heard: Record<Sound, number> = { snap: 0, wheek: 0, squeak: 0, crunch: 0, munch: 0, sprout: 0, rip: 0, sniff: 0, step: 0, shutter: 0 };
+  const heard: Record<Sound, number> = { snap: 0, wheek: 0, squeak: 0, crunch: 0, munch: 0, sprout: 0, rip: 0, sniff: 0, step: 0, shutter: 0, bounce: 0, plop: 0 };
   begin(behavior);
   for (let t = 0; t < seconds; t += FRAME) {
     const { name, pose, meal } = behavior.update(FRAME, false);

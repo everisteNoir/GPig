@@ -31,6 +31,8 @@ export interface GuineaPig {
   mouth(target: THREE.Vector3): THREE.Vector3;
   /** The same for the middle of its head. */
   face(target: THREE.Vector3): THREE.Vector3;
+  /** The top of its head, or of its hat, in the world: where that is and which way is up. */
+  crown(target: THREE.Matrix4): THREE.Matrix4;
   /** Points all over it, as it is posed right now, in the world: one in every `step` of its mesh. */
   outline(step: number): THREE.Vector3[];
   /**
@@ -200,6 +202,7 @@ export function createGuineaPig(model: Model, breed: Breed, shape: BodyShape): G
       bones.head.updateWorldMatrix(true, false);
       return target.copy(face).applyMatrix4(bones.head.matrixWorld);
     },
+    crown: outfit.crown,
     outline(step) {
       // (Unlike updateWorldMatrix, this brings the skin along.)
       object.updateMatrixWorld(true);

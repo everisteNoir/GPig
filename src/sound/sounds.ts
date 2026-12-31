@@ -124,6 +124,7 @@ async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffe
       source.start(start);
       source.stop(start + 0.6);
     },
+    chuff: (band, _, volume, start) => hiss(band, 'bandpass', 1300, 0.55 * volume, start, 0.13),
     boom: (band, _, volume, start) => tone(band, 'sine', [95, 36], 0.8 * volume, start, 1.3),
     // Bowed: it swells, and trembles more and more.
     violin(band, pitch, volume, start) {
@@ -178,6 +179,12 @@ async function createVoice(context: AudioContext, recordings: Promise<ArrayBuffe
         puff('bandpass', 1100, 0.6 * volume, 0.04, after + 0.004);
       }
     },
+    // A ball full of air, and something small and round.
+    bounce(volume) {
+      tone(master, 'sine', [vary(250, 0.1), 105], 0.4 * volume, context.currentTime, 0.16);
+      puff('lowpass', 700, 0.25 * volume, 0.05);
+    },
+    plop: (volume, pitch) => tone(master, 'sine', [vary(330, 0.08) * pitch, 170 * pitch], 0.32 * volume, context.currentTime, 0.1),
     sniff: (volume) => puff('bandpass', 4200, 0.035 * volume, 0.07),
     step: (volume) => puff('lowpass', 380, 0.3 * volume, 0.06),
   };

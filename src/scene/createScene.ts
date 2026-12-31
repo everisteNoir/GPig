@@ -191,21 +191,24 @@ export function createScene(container: HTMLElement) {
   /**
    * Keeps an animal in the picture wherever it goes, together with the other one when that is
    * near, and both of them in the sunlight. When they do something `together`, it makes sure that
-   * both can be seen. Call every frame.
+   * both can be seen. A `toy` that they are after has to be in the picture instead of the other one,
+   * and so has a `stack` of that height on a head. It lets them go a bit further before it follows
+   * when it had better hold `still`. Call every frame.
    */
-  const follow = (dt: number, one: Spot, other: Spot, together = false) => {
+  const follow = (dt: number, one: Spot, other: Spot, { together = false, still = false, toy = null as Spot | null, stack = 0 } = {}) => {
     const { target } = controls;
-    const [here, there] = [one, other].map(({ x, y = 0, z }) => new THREE.Vector3(x, y, z));
+    const [here, there] = [one, toy ?? other].map(({ x, y = 0, z }) => new THREE.Vector3(x, y, z));
     const apart = here.distanceTo(there);
     const middle = here.clone().lerp(there, 0.5);
     const share = 1 - THREE.MathUtils.smoothstep(apart, 4, 6);
     const pig = here.lerp(middle, share);
-    const step = pig.clone().setY(pig.y + EYES).sub(target).multiplyScalar(1 - Math.exp(-4.5 * dt));
+    const step = pig.clone().setY(pig.y + EYES + 0.45 * stack).sub(target);
+    step.multiplyScalar(1 - Math.exp(-(still ? 2 * THREE.MathUtils.smoothstep(step.length(), 1.6, 4) : 4.5) * dt));
     target.add(step);
     camera.position.add(step);
     controls.update();
-    const across = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * controls.getDistance() * camera.aspect) / zoomOut();
-    const fits = together ? Math.min(1, across / (apart + 3.2)) : 1;
+    const high = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * controls.getDistance()) / zoomOut();
+    const fits = Math.min(1, together || toy ? (high * camera.aspect) / (apart + 3.2) : 1, stack ? high / (2.8 + stack) : 1);
     if (Math.abs(fits - room) > 0.001) {
       room += (fits - room) * (1 - Math.exp(-3 * dt));
       camera.zoom = zoomOut() * (1 + closer) * room;

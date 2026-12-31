@@ -1,12 +1,13 @@
 import { FIGHT, type Show } from '../behavior/fight';
 import { BEAT, FLIP, HUH, UIA } from '../behavior/memes';
+import { TRAIN, TUG } from '../behavior/play';
 import { SONGS, type Song } from '../behavior/songs';
 
 export interface Note {
   /** Seconds from the start of the dance. */
   at: number;
   /** `sing` is a squeak of a guinea pig, and `wheek` its whistle, held on the note for `length` seconds. */
-  sound: 'sing' | 'wheek' | 'kick' | 'hat' | 'boom' | 'violin' | 'keys' | 'bell' | 'bonk' | 'punch' | 'slap' | 'boing';
+  sound: 'sing' | 'wheek' | 'kick' | 'hat' | 'boom' | 'violin' | 'keys' | 'bell' | 'bonk' | 'punch' | 'slap' | 'boing' | 'chuff';
   /** In semitones from the middle of its voice, or of the instrument's. */
   pitch: number;
   volume: number;
@@ -53,6 +54,23 @@ export const TUNES: Record<Show, Note[]> = {
     // They have forgotten what it was about.
     ...line('sing', FIGHT.over + 0.5, 0.4, '-4 -7 -10', 0.6),
   ],
+  // Somebody has noticed something. Then every heave creaks, a little higher each time.
+  tug: [
+    { at: TUG.stare, sound: 'boom', pitch: 0, volume: 0.7 },
+    ...line('sing', TUG.stare + 0.35, 0.22, '-9 -9', 0.5),
+    ...line('violin', TUG.pull, 0.52, '-12 -10 -9 -7 -5 -3', 0.8),
+    ...line('sing', TUG.pull + 0.2, 0.52, '-4 2 -2 4 0 7', 0.5),
+    { at: TUG.snap, sound: 'slap', pitch: 0, volume: 1 },
+    { at: TUG.snap + 0.04, sound: 'boing', pitch: 3, volume: 1 },
+    { at: TUG.rolled - 0.05, sound: 'punch', pitch: 0, volume: 0.8 },
+    ...line('sing', TUG.rolled + 0.3, 0.36, '-3 -6 -10', 0.6),
+  ],
+  // Choo choo, over and over, and four puffs to the bar.
+  train: Array.from({ length: 10 }, (_, i) => [
+    ...line('wheek', i * TRAIN.toot, 0.3, '-3', 0.8).map((note) => ({ ...note, length: 0.2 })),
+    { at: i * TRAIN.toot + 0.3, sound: 'wheek', pitch: 1, volume: 0.9, length: 0.5 } as const,
+    ...Array.from({ length: 14 }, (_, k): Note => ({ at: (i * 14 + k) * (TRAIN.toot / 14), sound: k % 2 ? 'hat' : 'chuff', pitch: 0, volume: k % 4 ? 0.5 : 0.9 })),
+  ]).flat(),
   // "U i i a", once per turn, and higher and higher once it lets go.
   uia: [
     ...line('sing', 0, u, '-5 4 4 0  -5 4 4 0  -5 5 5 2  -5 5 5 2'),

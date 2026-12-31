@@ -7,7 +7,7 @@ Two small interactive 3D guinea pigs that live together on a web page, in a gard
 ```bash
 npm install
 npm run dev      # development server
-npm test         # model, rig, body shape, coat, outfit, petting, soft body, springs, pen, behaviour, herd, photo, sound and quality tests
+npm test         # model, rig, body shape, coat, outfit, petting, soft body, springs, pen, behaviour, herd, games, photo, sound and quality tests
 npm run build    # type-check and build into dist/
 npm run preview  # serve the production build
 npm run build:model  # rebuild the 3D model (only after changing its shape; about 35 s)
@@ -24,6 +24,16 @@ The list in the toolbar takes it to another space. The **Garden** has a house, h
 **Dance…** has eight moves after the animals that got famous for them: a UIA spin, a chipi dance, a happy bounce, "Huh?", a sad hamster, a dragon bop, a backflip and a very chill guy. They come together, face you and dance with some room between them, each on its own beat. Once in a while one of them does it of its own accord.
 
 **Sing…** has five old tunes, from Happy Birthday to Jingle Bells, whistled in the voice of a real guinea pig. Together they sing in two voices, and Frère Jacques in a round.
+
+**Play…** has five games:
+
+- **Tug of war**: a tuft of grass comes up between them and both want it. They gobble it up from both sides until each holds one end of the last blade, and pull. The winner makes off with it; the loser rolls over backwards, sees stars and goes after the thief.
+- **Choo-choo train**: they go round the track nose to tail, with a whistle, puffs of smoke and a leap over every log.
+- **Dangle some grass**: a stalk of timothy grass hangs from the mouse or finger. They follow it, and beg on their hind legs when it is held up high. When both get hold of it, it turns into a tug of war.
+- **Throw a ball**: grab the ball and flick it. They chase it and nudge it on with their noses, often to each other.
+- **Stack oranges**: every tap puts another orange on a head, which bears it without moving a muscle, until it has had enough. The oranges stay on for a **Photo**.
+
+With **For one**, only the one you touched last goes after the stalk or the ball. **Put away** ends the last three. Every few minutes they start a tug of war or a train of their own accord.
 
 They look for each other's company: they touch noses, lie down side by side and run laps after one another. Every so often saying hello goes wrong, and there is a short cartoon squabble with a cloud of dust, stars and all the noises that belong to it. Nobody gets hurt, they make up straight away, and a hand on one of them ends it.
 
@@ -68,10 +78,11 @@ Add `?debug` to the address for rig sliders, a frame counter and the name of the
 - `src/character/springs.ts` pulls each part of the pose along on a spring, so that movements swing a little past their end.
 - `src/character/accessories.ts` models what it can wear, and `outfit.ts` puts it on: loose parts hang on springs. The cape is the body's own surface drawn once more, further out, so it stretches and moves with it.
 - `src/interaction/` handles petting: `regions.ts` names body parts by their place on the original model, `petting.ts` tells a stroke from a camera drag, and `reactions.ts` turns touches into poses.
-- `src/behavior/` decides what it does next, matches its steps to its speed, and draws the food. `pen.ts` takes the layout of a space and finds the way round everything in it and up its ramps. `herd.ts` is for what they do together, `memes.ts` has the dances, `songs.ts` the songs and `fight.ts` the squabble, which `src/scene/brawl.ts` hides in flat dust.
+- `src/behavior/` decides what it does next, matches its steps to its speed, and draws the food. `pen.ts` takes the layout of a space and finds the way round everything in it and up its ramps. `herd.ts` is for what they do together, `memes.ts` has the dances, `songs.ts` the songs and `fight.ts` the squabble, which `src/scene/brawl.ts` hides in flat dust. `play.ts` has the timing and the poses of the games, and `ball.ts` rolls whatever is round.
+- `src/interaction/toybox.ts` puts the toys into the user's hand, and `src/scene/toys.ts` draws them.
 - `src/photo/` takes the pictures. `postures.ts` lists the poses; `arrange.ts` finds the places for them and compares the two bodies, so that they touch but never run into each other, however fat they are; `print.ts` lays out the picture and draws what goes round it, for the viewfinder and for the finished picture alike; `photoMode.ts` ties it together. The sky is the page's background, so `src/scene/sky.ts` can also paint it into a picture.
 - `src/spaces/` has one file for each space, with its layout, its light and haze, and what it is built of: mostly a single painted mesh. `build.ts` holds the shared tools. To add a space, write another file like `beach.ts` and list it in `index.ts`; the tests then check that the guinea pig can live there.
-- `src/sound/` works out which sounds its movements make (`cues.ts`) and plays them with Web Audio (`sounds.ts`): recordings for its voice and its chewing, synthesised noise for its steps, its sniffing and the snap of the lettuce. `tunes.ts` has the notes for the dances and the squabble. For the songs, `whistle.ts` bends a recorded wheek, which slides up all the time, so that it stays on the note.
+- `src/sound/` works out which sounds its movements make (`cues.ts`) and plays them with Web Audio (`sounds.ts`): recordings for its voice and its chewing, synthesised noise for its steps, its sniffing and the snap of the lettuce. `tunes.ts` has the notes for the dances, the squabble and the games. For the songs, `whistle.ts` bends a recorded wheek, which slides up all the time, so that it stays on the note.
 - `src/scene/quality.ts` defines the quality levels and the automatic step down.
 - `src/character/guineaPigConfig.ts` holds the landmarks and leg joints shared by the app and the model script.
 

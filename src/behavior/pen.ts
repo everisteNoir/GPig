@@ -231,14 +231,36 @@ export function createPen(layout: Layout) {
     return best;
   }
 
-  /** Whether it can go straight from `a` to `b`. Something it is already moving away from is not in the way. */
+  /** The place nearest to `from` with free ground for `half` its length each way, along the `heading` or as near to that as can be. */
+  function lane(from: Spot, heading: number, half: number): Stand {
+    let best = { x: from.x, z: from.z, heading, off: Infinity };
+    for (let away = 0; away <= 2 * roam; away += 0.8) {
+      for (let i = 0; i < (away ? 12 : 1); i++) {
+        const [x, z] = [from.x + Math.sin((i * Math.PI) / 6) * away, from.z + Math.cos((i * Math.PI) / 6) * away];
+        for (const turn of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3]) {
+          const off = away + 2.5 * Math.abs(turn);
+          if (off >= best.off) continue;
+          const way = heading + turn;
+          const free = [-1, -0.5, 0, 0.5, 1].every((f) => {
+            const spot = { x: x + Math.sin(way) * half * f, z: z + Math.cos(way) * half * f };
+            return distance(spot, freeSpot(spot)) < 0.05;
+          });
+          if (free) best = { x, z, heading: way, off };
+        }
+      }
+    }
+    const { off, ...spot } = best;
+    return spot;
+  }
+
+  /** Whether it can go straight from `a` to `b`. Something it is already moving away from is not in the way, and it may pass as close as it already is. */
   function clear(a: Spot, b: Spot, things: (Spot & { radius: number })[] = solids): boolean {
     const length = distance(a, b) || 1e-6;
     const [ux, uz] = [(b.x - a.x) / length, (b.z - a.z) / length];
     return things.every((solid) => {
       const [dx, dz] = [solid.x - a.x, solid.z - a.z];
       const along = dx * ux + dz * uz;
-      return along <= 0 || Math.hypot(dx - ux * Math.min(along, length), dz - uz * Math.min(along, length)) >= solid.radius + WIDTH;
+      return along <= 0 || Math.hypot(dx - ux * Math.min(along, length), dz - uz * Math.min(along, length)) >= Math.min(solid.radius + WIDTH, Math.hypot(dx, dz) - 0.1);
     });
   }
 
@@ -270,18 +292,25 @@ export function createPen(layout: Layout) {
     let [level, goal] = [levelOf(from), levelOf(to)];
     if (level === goal) return level ? [{ x: to.x, z: to.z, y: to.y }] : onGround(from, to, running, others);
     const way: Step[] = [];
+    /** Whether it stands in the mouth of a ramp already, between `near` and `end`, and need not go back to `near` first: somebody may be sitting there. */
+    const between = (near: Spot, end: Spot) => {
+      const long = distance(near, end);
+      const [x, z] = [(end.x - near.x) / long, (end.z - near.z) / long];
+      const [dx, dz] = [from.x - near.x, from.z - near.z];
+      return !way.length && dx * x + dz * z > -0.3 && dx * x + dz * z < long && Math.abs(dx * z - dz * x) < 1.2;
+    };
     for (; level < goal; level = Math.floor(level) + 1) {
       const ramp = Math.floor(level);
       const { below, above } = ramps[ramp];
       // It is on that ramp already when the level is not a whole number.
       if (level === 0) way.push(...onGround(from, { x: below.x, z: below.z }, running, others));
-      else if (level === ramp) way.push(below);
+      else if (level === ramp && !between(below, above)) way.push(below);
       way.push({ ...above, ramp });
     }
     for (; level > goal; level = Math.ceil(level) - 1) {
       const ramp = Math.ceil(level) - 1;
       const { below, above } = ramps[ramp];
-      if (level === ramp + 1) way.push(above);
+      if (level === ramp + 1 && !between(above, below)) way.push(above);
       way.push({ ...below, ramp });
     }
     return goal ? [...way, { x: to.x, z: to.z, y: to.y }] : [...way, ...onGround(ramps[0].below, to, running, others)];
@@ -308,10 +337,14 @@ export function createPen(layout: Layout) {
     const left = places.map((place) => (passable(place, goal) ? distance(place, goal) : Infinity));
     const next = places.map(() => -1);
     const open = new Set(places.keys());
-    while (open.size) {
+    const straight = passable(start, goal);
+    while (open.size && !straight) {
       const here = [...open].reduce((best, i) => (left[i] < left[best] ? i : best));
       open.delete(here);
+      if (left[here] === Infinity) break;
       for (const i of open) {
+        // Not worth a closer look: even the straight line is no shorter.
+        if (left[here] + distance(places[i], places[here]) >= left[i] && !(running && i >= corners.length)) continue;
         let step = far(i, here);
         // It would rather jump than go round.
         if (running && jumps.some((jump) => jump.from === places[i] && jump.to === places[here])) step = (TAKEOFF + LANDING) / 2;
@@ -320,7 +353,7 @@ export function createPen(layout: Layout) {
     }
 
     const way: Spot[] = [];
-    if (!passable(start, goal)) {
+    if (!straight) {
       const total = places.map((place, i) => left[i] + (passable(start, place) ? distance(start, place) : Infinity));
       const nearest = Math.min(...total);
       // When they have shut it in, it has to squeeze past.
@@ -360,12 +393,12 @@ export function createPen(layout: Layout) {
   }
 
   return {
-    roam, track, logs, tunnel, house, hay, spout, fire, walls, solids, door, stands, decks, ramps, seats,
+    roam, track, gaps, logs, tunnel, house, hay, spout, fire, walls, solids, door, stands, decks, ramps, seats,
     grass: layout.grass ?? false,
     /** Everything it meets on the track. */
     obstacles: tunnel ? [...logs, tunnel] : logs,
     /** Where it starts from: the middle, or as near to it as there is room. */
     home: freeSpot({ x: 0, z: 0 }),
-    levelOf, floorAt, footing, inHouse, freeSpot, beside, route, trackGap, atGap, alongTrack, logAhead,
+    levelOf, floorAt, footing, inHouse, freeSpot, beside, lane, route, trackGap, atGap, alongTrack, logAhead,
   };
 }

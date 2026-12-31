@@ -2,6 +2,7 @@ import { smoothstep } from '../character/math';
 import { BOUND_LENGTH, BOUNDING, REST_POSE, STRIDE, type Pose } from '../character/rig';
 import { FIGHT, fighting, zoomOf, type Show } from './fight';
 import { FLIP, isMeme, MEME_NAMES, MEMES, type Meme } from './memes';
+import { balancing, chugging, HIGHEST, NUDGE, nudging, reaching, reachFor, TRAIN, TUG, tugging, type Prize, type Toy } from './play';
 import { isSong } from './songs';
 import { LANDING, TAKEOFF, type Pen, type Spot, type Stand, type Step } from './pen';
 
@@ -15,13 +16,14 @@ export interface Meal {
   /** Where it is held out while the animal is still on its way to it. */
   at?: Spot;
   /** The tuft of grass it is eating from: where that grows, and how much of it still stands. */
-  tuft?: Spot & { left: number };
+  tuft?: Prize;
 }
 
 export const BEHAVIORS = [
   'wander', 'run', 'look', 'sniff', 'rear', 'stretch', 'scratch', 'shake', 'shuffle',
   'groom', 'wash', 'popcorn', 'relax', 'sleep', 'wake',
   'graze', 'tuft', 'hay', 'drink', 'hide', 'warm', 'freeze', 'strut', 'flop', 'perk', 'come', 'greet', 'envy', 'fight',
+  'tug', 'carry', 'follow', 'fetch', 'balance', 'train',
   'uia', 'chipi', 'happy', 'huh', 'sad', 'bop', 'flip', 'chill',
   'birthday', 'jingle', 'twinkle', 'jacques', 'joy',
 ] as const;
@@ -91,6 +93,8 @@ const TUFT = { sniff: 0.7, bites: 6, bite: 1.35, reach: 1.42 };
 
 /** Seconds between one dance of its own accord and the next, whichever it is. */
 const MEME_REST = 150;
+/** It goes on for as long as the user likes. */
+const ENDLESS = 1e9;
 
 // What to do when left alone. `rest` is how long before the same thing may come again.
 const CHOICES: { name: Behavior; weight: number; rest: number; length: [number, number] }[] = [
@@ -126,6 +130,13 @@ const CHOICES: { name: Behavior; weight: number; rest: number; length: [number, 
   { name: 'envy', weight: 0, rest: 0, length: [1.2, 1.8] },
   // Only when that or saying hello goes wrong.
   { name: 'fight', weight: 0, rest: 0, length: [FIGHT.length, FIGHT.length] },
+  // Only when it is asked to: see `herd.ts` and the toys.
+  { name: 'tug', weight: 0, rest: 0, length: [TUG.over, TUG.over] },
+  { name: 'carry', weight: 0, rest: 0, length: [4.5, 5.5] },
+  { name: 'follow', weight: 0, rest: 0, length: [ENDLESS, ENDLESS] },
+  { name: 'fetch', weight: 0, rest: 0, length: [ENDLESS, ENDLESS] },
+  { name: 'balance', weight: 0, rest: 0, length: [ENDLESS, ENDLESS] },
+  { name: 'train', weight: 0, rest: 0, length: [13, 15] },
   ...Object.entries(MEMES).map(([name, { length }]) => ({ name: name as Meme, weight: isSong(name) ? 0 : 0.05, rest: MEME_REST, length: [length, length] as [number, number] })),
 ];
 
@@ -176,7 +187,19 @@ const CROSS = 0.4;
 const PEACE = 90;
 /** How often it picks a fight with one that was fed when it was not. */
 const GRUDGE = 0.7;
-const FED: string[] = ['perk', 'come', 'eat'];
+/** The same for one that has lost a tug of war. */
+const SORE = 0.25;
+const FED: string[] = ['perk', 'come', 'eat', 'carry'];
+/** What it does not leave for a toy. */
+const ENGROSSED: string[] = ['eat', 'wake', 'perk', 'come', 'fight', 'envy', 'tug', 'carry', 'follow', 'fetch', 'balance', 'train', 'popcorn', ...MEME_NAMES];
+/** What it goes through with, however long it takes to get there. */
+const RESOLVED: string[] = ['tug', 'train', ...MEME_NAMES];
+/** With a ball: how far from it they stand when it is their turn, and when it is not. */
+const AT_BALL = 1.95;
+const OFF_BALL = 4.2;
+/** Seconds until it has got hold of a stalk that it can reach, and how much of one it eats per second. */
+const HOLD = 0.35;
+const NIBBLE = 0.2;
 /** How often it goes up on the platforms when it goes for a wander. */
 const UPSTAIRS = 0.35;
 /** It lies down and then yawns before it goes to sleep: when that is over, and how long it takes to drop off. */
@@ -291,6 +314,14 @@ const MOVES: Record<Behavior, (action: Action) => Frame> = {
   // Was that lettuce? Up go the head and the ears, and it whistles with its whole body.
   perk: ({ t, side, size }) => ({ stand: 0.7, long: 0.35, rear: 0.14, headPitch: -0.2 + 0.05 * wave(t, 4.4), headYaw: side * 0.45 * size, chew: Math.abs(wave(t, 2.2)), squash: 0.35 * wave(t, 4.4), earLeft: -0.4, earRight: -0.4 }),
   come: () => ({}),
+  tug: tugging,
+  // Has got away with it, and eats it with its head held high.
+  carry: ({ t }) => ({ stand: 0.35, headPitch: -0.12, chew: wave(t, 4.6), earLeft: -0.1, earRight: -0.1, blink: 0.45 }),
+  // What it does with a toy depends on where that is: see `update`.
+  follow: () => ({}),
+  fetch: () => ({}),
+  balance: () => ({}),
+  train: chugging,
   // Sits up on its haunches to have a sniff around, never quite still.
   rear: ({ t, side }) => ({
     rear: 1.18 + 0.03 * wave(t, 0.6),
@@ -492,8 +523,24 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
   let leaving = false;
   /** The grass that has come up for it. */
   let tuft: (Spot & { left: number }) | null = null;
-  /** Where somebody else is about to be fed, and it is not. */
+  /** Where somebody else is about to be fed, and it is not, and how likely that is to end in a fight. */
   let grudge: Stand | null = null;
+  let sore = GRUDGE;
+  /** The tuft that it is out to get before somebody else does. */
+  let prize: Prize | null = null;
+  /** What the user is playing with. `plan` is how many seconds until it thinks again about how to get there. */
+  let toy: Toy | null = null;
+  let plan = 0;
+  /** Where the toy was when it last did. */
+  let bearings: Spot = { x: Infinity, z: 0 };
+  /** How long it has been close to the tip of the stalk; it takes a moment to get hold of it. */
+  let nibble = 0;
+  /** With a ball: whether it is its turn and for how long already, which way it means to send it, and how long ago its nose went under it. */
+  let ball = { mine: false, since: 0, way: 0, struck: Infinity };
+  /** Which way round the train goes. */
+  let circuit = 1;
+  /** How many oranges it carries on its head, and how long ago the last one landed. */
+  let oranges = { count: 0, landed: Infinity };
   /** The side it is to take in a fight that somebody is asking for. */
   let dared = 0;
   // How much it is stepping, and where in the step it is.
@@ -577,6 +624,98 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     return null;
   }
 
+  /** Far from the others, with something they would like to have too. */
+  function getaway(): Spot {
+    let best = { spot: pen.home, away: -Infinity };
+    for (let tries = 0; tries < 16; tries++) {
+      const [way, far] = [between(0, Math.PI * 2), pen.roam * Math.sqrt(random())];
+      const spot = pen.freeSpot({ x: Math.sin(way) * far, z: Math.cos(way) * far });
+      // But not all the way round the back of everything.
+      const away = Math.min(6, ...mates.map(({ seen }) => Math.hypot(seen.place.x - spot.x, seen.place.z - spot.z))) - 0.3 * Math.hypot(place.x - spot.x, place.z - spot.z);
+      if (away > best.away) best = { spot, away };
+    }
+    return best.spot;
+  }
+
+  /** Which way the toy is, and how far off. When that is right above it, it stays as it is. */
+  const toToy = ({ at }: Toy) => {
+    const [dx, dz] = [at.x - place.x, at.z - place.z];
+    const gap = Math.hypot(dx, dz);
+    return { gap, way: gap > 0.45 ? Math.atan2(dx, dz) : place.heading };
+  };
+  /** Where there is still room at the toy, `away` from it and as near to its own side of it as can be. */
+  function berth({ at }: Toy, way: number, away: number): (Stand & { aside: boolean }) | null {
+    for (const turn of [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, Math.PI]) {
+      const heading = way + turn;
+      const spot = { x: at.x - Math.sin(heading) * away, z: at.z - Math.cos(heading) * away };
+      const free = pen.freeSpot(spot);
+      if (Math.hypot(free.x - spot.x, free.z - spot.z) < 0.3 && !taken(spot, 1.6)) return { ...free, heading, aside: turn !== 0 };
+    }
+    return null;
+  }
+  /**
+   * Goes after the toy: straight at it when nothing is in between, or else along a path that it
+   * thinks up afresh every now and then. Returns how much further it wants to go straight on,
+   * which is less than 0 to back away, and which way that is.
+   */
+  function pursue(dt: number): { go: number; way: number } | null {
+    if (!action || !toy) return null;
+    const { gap, way } = toToy(toy);
+    let away = 0;
+    let goal: (Spot & { aside?: boolean }) | null = null;
+    if (toy.kind === 'stalk') {
+      const { at } = toy;
+      away = reachFor(at.y).away;
+      goal = berth(toy, way, away);
+      // No room for two: it has to look on.
+      if (!goal || (gap < away + 1.2 && mates.some(({ seen }) => seen.doing === 'follow' && away < 0.8 && Math.hypot(seen.place.x - at.x, seen.place.z - at.z) < gap))) {
+        away = 2.5;
+        goal = { x: at.x - Math.sin(way) * away, z: at.z - Math.cos(way) * away };
+      }
+    } else {
+      const { at } = toy;
+      const others = mates.filter(({ seen }) => seen.doing === 'fetch').map(({ seen }) => seen.place);
+      // Whoever is nearer goes for it, and is not put off so soon. After a nudge it is somebody else's turn.
+      const mine = (!others.length || ball.struck > 1.8 || ball.struck < NUDGE.hit) && others.every((other) => gap < Math.hypot(other.x - at.x, other.z - at.z) + (ball.mine ? 1.2 : 0));
+      if (mine && !ball.mine) {
+        const [other] = others;
+        // Often it means to pass it on, or else it goes wherever.
+        const to = other && random() < 0.7 ? other : { x: between(-0.5, 0.5) * pen.roam, z: between(-0.5, 0.5) * pen.roam };
+        // It has to think again about where to go.
+        [action.path, plan] = [[], 0];
+        Object.assign(ball, { since: 0, way: Math.atan2(to.x - at.x, to.z - at.z) });
+      }
+      ball.mine = mine;
+      ball.since += dt;
+      away = mine ? AT_BALL : gap < 2.8 || gap > 6 ? OFF_BALL : gap;
+      const lying = Math.hypot(at.vx, at.vz) < 0.8;
+      // Gets round behind it first, unless that takes too long.
+      if (mine && lying && ball.since < 4 && Math.abs(angle(way, ball.way)) > 0.7 && ball.struck > NUDGE.length) {
+        const spot = { x: at.x - Math.sin(ball.way) * 2.3, z: at.z - Math.cos(ball.way) * 2.3 };
+        const free = pen.freeSpot(spot);
+        if (Math.hypot(free.x - spot.x, free.z - spot.z) < 0.4) goal = { ...free, aside: true };
+        else ball.way = way;
+      } else goal = (mine && lying && berth(toy, way, away)) || { x: at.x - Math.sin(way) * away, z: at.z - Math.cos(way) * away };
+    }
+    plan -= dt;
+    if (plan <= 0) {
+      plan = 0.35;
+      // A path only leads to where there is room all round.
+      const to = goal && pen.freeSpot(goal);
+      const far = to ? Math.hypot(to.x - place.x, to.z - place.z) : 0;
+      const last = action.path.at(-1);
+      // It sticks to its path until the toy or its place at it is gone, and gets over a log or a ramp that it has begun with first.
+      const settled = last && !(toy.kind === 'stalk' && taken(last, 1.4)) && Math.hypot(toy.at.x - bearings.x, toy.at.z - bearings.z) < 0.7;
+      if (!leap && !(climbing && last) && !settled) {
+        bearings = { x: toy.at.x, z: toy.at.z };
+        const path = to && far > 0.5 ? wayTo(to, far > 2) : [];
+        action.path = path.length > 1 || goal?.aside ? path : [];
+        action.hurry = far > 2;
+      }
+    }
+    return { go: gap - away, way };
+  }
+
   function start(name: Action['name'], size = between(0.65, 1), to?: Spot & Partial<Stand> & { via?: Spot }) {
     const choice = CHOICES.find((entry) => entry.name === name);
     let length = choice ? between(...choice.length) : 2.4;
@@ -610,6 +749,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     if (name === 'sleep' || name === 'relax') to ??= toCuddle() ?? undefined;
     if (isMeme(name) && !to) action.face = watched;
     if (name === 'run') to = pen.trackGap(place);
+    if (name === 'carry') to = getaway();
     if (name === 'come' && leaf) to = { ...leaf.stand, heading: leaf.facing };
     to ??= pen.stands[name as keyof Pen['stands']];
     if (name === 'perk' && leaf) {
@@ -619,10 +759,11 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     if (to) {
       action.face = to.heading;
       const far = Math.hypot(to.x - place.x, to.z - place.z);
-      action.hurry = far > 2 && (name === 'run' || name === 'come' || name === 'hide' || name === 'envy' || (far > 3 && random() < 0.5));
+      action.hurry = far > 2 && (name === 'run' || name === 'come' || name === 'hide' || name === 'envy' || name === 'tug' || name === 'carry' || name === 'train' || (far > 3 && random() < 0.5));
       action.path = to.via ? [...wayTo(to.via, false), { x: to.x, z: to.z }] : wayTo(to, action.hurry);
     }
     [stopping, level, trek] = [false, 1, { left: Infinity, since: 0, tries: 0 }];
+    [plan, nibble, ball] = [0, 0, { mine: false, since: 0, way: 0, struck: Infinity }];
   }
 
   function end() {
@@ -675,14 +816,14 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       mates = others;
     },
     get seen(): Seen {
-      return { place: { ...place }, goal: action?.path.at(-1) ?? null, doing: action?.name ?? '', ready: isReady(), side: action?.side ?? 1, moving: gait * along > 0.05 || running > 0.05 || leap !== null, climbing };
+      return { place: { ...place }, goal: action?.path.at(-1) ?? null, doing: action?.name ?? '', ready: isReady(), side: action?.side ?? 1, moving: Math.abs(gait * along) > 0.05 || running > 0.05 || leap !== null, climbing };
     },
     answer() {
       if (action || offered || leaf) return;
       start('greet', undefined, { ...place });
     },
     dare(side: number) {
-      if (offered || leaf || leap || action?.name === 'fight' || action?.name === 'eat' || action?.name === 'wake' || LYING.includes(action?.name ?? '')) return;
+      if (offered || leaf || leap || LYING.includes(action?.name ?? '') || ENGROSSED.filter((name) => !isMeme(name)).includes(action?.name ?? '')) return;
       dared = side;
       if (action) stopping = true;
     },
@@ -698,6 +839,41 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       action!.path = Math.hypot(to.x - place.x, to.z - place.z) < 0.15 ? [] : wayTo(to, action!.hurry);
       action!.patience = company ? 14 : 0;
     },
+    /** Goes to `stand` to eat the `grass` that has come up there before the other one can, which is on its way too. */
+    contest(grass: Prize, stand: Stand, wins: boolean) {
+      if (offered || leaf || action?.name === 'eat') return;
+      prize = grass;
+      start('tug', undefined, stand);
+      Object.assign(action!, { t: -TUG.wait, side: wins ? 1 : -1, length: wins ? TUG.won : TUG.over });
+    },
+    /** Lines up at `stand` for a round of the track, clockwise or not: in front, or behind the one in front. */
+    ride(front: boolean, clockwise: number, stand: Stand) {
+      if (offered || leaf || action?.name === 'eat') return;
+      circuit = clockwise;
+      start('train', undefined, stand);
+      Object.assign(action!, { side: front ? 1 : -1, patience: 14 });
+      if (!front) action!.length = ENDLESS;
+    },
+    /** Shows it something to play with, which it follows wherever that goes, or takes it away again. */
+    tempt(next: Toy | null) {
+      toy = next;
+      if (next) quiet = 0;
+    },
+    /** Has got another orange on its head, which makes `count` of them. It holds still for that. Returns whether it does: something else may have to end first. */
+    balance(count: number): boolean {
+      if (action?.name !== 'balance' && (offered || leaf || ENGROSSED.includes(action?.name ?? ''))) {
+        if (action && action.name !== 'eat' && action.name !== 'wake') stopping = true;
+        return false;
+      }
+      // It looks at the viewer, who has to see its face, and not from inside the tunnel.
+      if (action?.name !== 'balance') start('balance', undefined, { ...(place.y ? place : pen.freeSpot(place)), heading: watched });
+      oranges = { count, landed: 0 };
+      return true;
+    },
+    /** Whether it has got hold of the stalk that is held out to it. */
+    get holding() {
+      return nibble > HOLD;
+    },
     /** Holds out some food. Ignored while a meal is already on its way. */
     offer(food: Food) {
       if (offered || leaf || action?.name === 'eat') return;
@@ -710,7 +886,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     /** Sees that somebody else is given something, `there`, and that it is not. It wants to have a word about that. */
     envy(there: Stand) {
       if (offered || leaf || place.y || there.y || action?.name === 'eat' || action?.name === 'fight') return;
-      grudge = there;
+      [grudge, sore] = [there, GRUDGE];
       quiet = 0;
       if (action?.name === 'sleep') wake();
       else if (action && action.name !== 'wake') stopping = true;
@@ -734,7 +910,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       else if (action.name !== 'wake') stopping = true;
       return { ...stand, heading: viewer };
     },
-    /** Starts a behaviour at once; used by the debug panel. */
+    /** Starts a behaviour at once. */
     play(name: Behavior) {
       leaf = null;
       start(name);
@@ -743,7 +919,7 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
     move(to: Pen) {
       pen = to;
       Object.assign(place, { y: 0 }, startAt(pen));
-      [leaf, offered, grudge, leap, planned, tuft, leaving] = [null, null, null, null, null, null, false];
+      [leaf, offered, grudge, leap, planned, tuft, leaving, prize, toy] = [null, null, null, null, null, null, false, null, null];
       [gait, running, bend, tip, tilt, height, climbing, wait] = [0, 0, 0, 0, 0, 0, 0, 1.5];
       end();
     },
@@ -786,6 +962,12 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         // It may have to turn round first.
         else if (foe.seen.ready) action.patience = 0;
         if (action.patience < 0) start('greet', undefined, { ...place });
+      } else if (action?.name === 'tug' && arrived && action.t < 0) {
+        // It has got there first, and eats as much as it can.
+        const rival = mates.find(({ seen }) => seen.doing === 'tug');
+        action.t += dt;
+        if (rival?.seen.ready) action.t = 0;
+        else if (!rival || action.t >= 0) stopping = true;
       } else if (action && arrived && action.patience > 0) {
         // It has got there first, and waits for the others to come and join in.
         const doing = action.name;
@@ -801,18 +983,30 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
           const leader = mates.find(({ seen }) => seen.doing === 'run' && seen.ready);
           action.side = leader?.seen.side ?? (Math.sign(angle(Math.atan2(place.x, place.z), place.heading)) || 1);
         }
+        if ((action.name === 'tug' && action.t < TUG.snap) || (action.name === 'train' && action.side > 0)) {
+          const doing = action.name;
+          if (!mates.some(({ seen }) => seen.doing === doing)) stopping = true;
+        }
+        // Without its engine, the rest of the train stops as soon as it is clear of the logs.
+        if (action.name === 'train' && action.side < 0 && !leap && !mates.some(({ seen }) => seen.doing === 'train') && [1, -1].every((side) => pen.alongTrack(place, side, pen.logs) > 1.6)) stopping = true;
         action.t += dt;
         if (action.name === 'envy' && mates.some(({ seen }) => FED.includes(seen.doing))) action.length = Math.max(action.length, action.t + 0.9);
         // Laps end where there is room to stop.
-        if (action.t >= action.length && (action.name !== 'run' || pen.atGap(place))) {
+        if (action.t >= action.length && ((action.name !== 'run' && action.name !== 'train') || pen.atGap(place))) {
           if (action.name === 'sleep') start('wake', 1);
           else if (action.name === 'perk') start('come');
-          else if (action.name === 'envy' && random() < GRUDGE && foe) start('fight', undefined, facing(foe.seen.place));
+          else if (action.name === 'envy' && random() < sore && foe) start('fight', undefined, facing(foe.seen.place));
+          else if (action.name === 'tug' && action.side > 0) start('carry');
+          else if (action.name === 'tug') {
+            const thief = mates.find(({ seen }) => seen.doing === 'carry')?.seen;
+            if (thief) [grudge, sore] = [{ ...(thief.goal ?? thief.place), heading: thief.place.heading }, SORE];
+            end();
+          }
           // And they are friends again.
           else if (action.name === 'fight') start('greet', undefined, { ...place });
           else if (action.name === 'come') offered = 'lettuce';
           else {
-            if (action.food) after = action.food === 'strawberry' ? 'treated' : 'ate';
+            if (action.food || action.name === 'carry') after = action.food === 'strawberry' ? 'treated' : 'ate';
             wait = action.food ? 1 : between(1.5, 4);
             if (action.food === 'lettuce') leaf = null;
             end();
@@ -824,6 +1018,11 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         const { inspect, chewing } = MEALS[offered];
         action = { name: 'eat', t: 0, length: ARRIVE + inspect + chewing + SWALLOW, side: 1, size: 1, food: offered, path: [], hurry: false, patience: 0 };
         offered = null;
+      }
+      if (toy && !touched && !leaf && !offered && !grudge && (toy.kind === 'ball' || toy.left > 0) && !ENGROSSED.includes(action?.name ?? '')) {
+        if (!action || onTheMove()) start(toy.kind === 'ball' ? 'fetch' : 'follow');
+        else if (action.name === 'sleep') wake();
+        else stopping = true;
       }
       if (!action && leaf) start('perk');
       if (!action && grudge) {
@@ -842,8 +1041,36 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         }
       }
 
+      // The toy is gone, or it is another one.
+      if ((action?.name === 'follow' && !(toy?.kind === 'stalk' && toy.left > 0)) || (action?.name === 'fetch' && toy?.kind !== 'ball')) stopping = true;
+      const chase = !stopping && (action?.name === 'follow' || action?.name === 'fetch') ? pursue(dt) : null;
+      const straight = chase && !action!.path.length ? { ...chase, off: Math.abs(angle(place.heading, chase.way)) } : null;
+      if (toy?.kind === 'stalk') {
+        const near = straight && straight.off < 0.45 && Math.abs(straight.go) < (nibble > HOLD ? 0.7 : 0.3) && toy.at.y < HIGHEST + 0.15;
+        nibble = near ? nibble + dt : 0;
+        if (nibble > HOLD) toy.left = Math.max(0, toy.left - NIBBLE * dt);
+        // That was good.
+        if (nibble > HOLD && !toy.left) after = 'treated';
+      } else nibble = 0;
+      if (toy?.kind === 'ball' && chase) {
+        const { at } = toy;
+        const before = ball.struck;
+        ball.struck += dt;
+        if (ball.mine && straight && straight.go < (ball.since > 3 ? 0.8 : 0.25) && straight.off < 0.35 && before > NUDGE.length + 0.4 && at.y < 1.1) ball.struck = 0;
+        else if (before < NUDGE.hit && ball.struck >= NUDGE.hit && chase.go < 1) {
+          // Off it goes, more or less the way it is facing.
+          const way = place.heading + Math.max(-0.5, Math.min(0.5, angle(place.heading, ball.way)));
+          const speed = between(3.6, 6.4);
+          Object.assign(at, { vx: Math.sin(way) * speed, vy: between(1.4, 3.4), vz: Math.cos(way) * speed });
+          ball.mine = false;
+        }
+      }
+      if (action?.name === 'balance') oranges.landed += dt;
+
       let frame: Frame = {};
       let meal: Meal | null = null;
+      /** How much it holds of the long blade of grass that they pull at. */
+      let blade = 0;
       let weight = 0;
       let asleep = 0;
       if (action?.food) {
@@ -852,12 +1079,15 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         weight = smoothstep(0, 0.5, action.length - action.t);
       } else if (action) {
         const { name, t, length } = action;
-        frame = MOVES[name as Behavior]({ ...action, t: Math.max(0, t) });
+        frame = MOVES[name as Behavior]({ ...action, t: name === 'tug' ? t : Math.max(0, t) });
+        if (name === 'follow' && toy) frame = reaching(t, toy.at.y, straight ? 1 - smoothstep(0.35, 1.1, Math.abs(straight.go)) : 0, nibble > HOLD);
+        if (name === 'fetch') frame = nudging(t, ball.struck, chase !== null && !ball.mine, chase?.go ?? 0);
+        if (name === 'balance') frame = balancing(t, oranges.count, oranges.landed);
         // Sleep sinks in slowly and hands over to waking; jumps and waking start and end by themselves.
         if (name === 'sleep') [weight, asleep] = [smoothstep(0, 0.8, t), smoothstep(YAWNED, YAWNED + DROP_OFF, t)];
         else if (name === 'wake' || name === 'popcorn' || name === 'uia' || name === 'flip') weight = 1;
         // A fright takes no time at all.
-        else weight = smoothstep(0, name === 'freeze' ? 0.16 : 0.5, t) * smoothstep(0, 0.5, length - t);
+        else weight = (name === 'tug' ? smoothstep(0, 0.4, t + TUG.wait) : smoothstep(0, name === 'freeze' ? 0.16 : 0.5, t)) * smoothstep(0, 0.5, length - t);
         if (name === 'wake') asleep = action.size * (1 - smoothstep(0, 0.9, t));
         if (name === 'tuft' && tuft && !stopping) {
           tuft.left = tuftLeft(t);
@@ -865,6 +1095,20 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
           // What it has bitten off hangs out of its mouth, until that is gone too.
           meal = { kind: 'grass', reach: 1, left: tuft.left < 1 && f > 0.24 ? 0.7 * (1 - smoothstep(0.3, 0.85, f)) : 0, tuft: { ...tuft } };
         }
+        if (name === 'tug' && prize && !stopping) {
+          const mouthful = arrived && t < TUG.stare;
+          if (mouthful && (t + TUG.wait) % TUG.bite < 0.4 * TUG.bite) prize.left = Math.max(t < 0 ? 0.5 : 0.12, prize.left - 0.8 * dt);
+          else if (t >= TUG.stare) prize.left = 0;
+          // Only one of them draws it.
+          meal = { kind: 'grass', reach: 1, left: mouthful && prize.left < 1 ? 0.6 : 0, ...(action.side > 0 && { tuft: { ...prize } }) };
+          blade = t > TUG.stare - 0.15 && (action.side > 0 || t < TUG.snap) ? 1 : 0;
+        }
+        if (name === 'carry' && !stopping) {
+          blade = 1 - smoothstep(0.5, length - 0.8, t);
+          meal = { kind: 'grass', reach: 1, left: arrived ? 0.5 * blade : 0 };
+        }
+        // The stalk itself is drawn as the user holds it.
+        if (name === 'follow' && nibble > HOLD) meal = { kind: 'grass', reach: 1, left: 0.001 };
         if (name === 'graze' || name === 'hay') meal = { kind: name === 'hay' ? 'hay' : 'grass', reach: 1, left: arrived ? stalkLeft(t) * level : 0 };
       }
       weight *= level;
@@ -925,6 +1169,23 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
         } else if (action.name === 'run') {
           aim = around(action.side);
           want.run = Math.abs(angle(heading, aim)) < 0.8 ? 1 : 0.5;
+        } else if (action.name === 'train' && action.patience <= 0) {
+          aim = around(circuit);
+          const engine = mates.find(({ seen }) => seen.doing === 'train' && action!.side < 0);
+          const gap = engine ? pen.alongTrack(place, circuit, [{ turn: Math.atan2(engine.seen.place.x, engine.seen.place.z) }]) : TRAIN.gap;
+          want.run = Math.max(0, Math.min(1, TRAIN.speed + 0.5 * (gap - TRAIN.gap)));
+          // It takes a run at the logs.
+          if (pen.logs.length && pen.alongTrack(place, circuit, pen.logs) < 4.6 && gap > 2.6) want.run = 1;
+        } else if (straight) {
+          aim = straight.way;
+          if (straight.off < 0.9 && ball.struck > NUDGE.length) {
+            if (straight.go > (running > 0.3 ? 0.7 : 1.6)) want.run = straight.go > 2.4 ? 1 : 0.5;
+            else if (Math.abs(straight.go) > 0.08) want.walk = Math.max(-0.7, Math.min(1, 1.6 * straight.go));
+            // Not into anything, though it may put its nose over a log.
+            const next = { x: place.x + Math.sin(heading) * 0.3 * Math.sign(straight.go), z: place.z + Math.cos(heading) * 0.3 * Math.sign(straight.go) };
+            const room = pen.freeSpot(next);
+            if (storey === 0 && Math.hypot(room.x - next.x, room.z - next.z) > 0.6) [want.walk, want.run] = [0, 0];
+          }
         } else if (action.food && action.food !== 'lettuce' && action.t < ARRIVE + MEALS[action.food].inspect) {
           // Not quite head on, so that the food shows from the side.
           aim = viewer - 0.65;
@@ -937,12 +1198,12 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       if (leap) [aim, want.run, want.walk] = [null, 1, 0];
       // Makes way for the others: round a slow one, keeping to its right, and not onto the heels of a runner.
       let dodging = false;
-      if (aim !== null && (want.run || want.walk) && want.along === 1 && storey === 0) {
+      if (aim !== null && (want.run || want.walk > 0) && want.along === 1 && storey === 0) {
         for (const { seen } of mates) {
-          if ((seen.place.y ?? 0) > 0.5) continue;
+          if ((seen.place.y ?? 0) > 0.5 || (action?.name === 'train' && seen.doing === 'train')) continue;
           const [dx, dz] = [seen.place.x - place.x, seen.place.z - place.z];
           const [ahead, beside] = [dx * Math.sin(aim) + dz * Math.cos(aim), dx * Math.cos(aim) - dz * Math.sin(aim)];
-          const goal = action?.path.length === 1 ? Math.hypot(action.path[0].x - place.x, action.path[0].z - place.z) : Infinity;
+          const goal = action?.path.length === 1 ? Math.hypot(action.path[0].x - place.x, action.path[0].z - place.z) : straight ? straight.go : Infinity;
           // Lets one that is running its laps go by before it joins in.
           if (action?.name === 'run' && action.path.length && seen.doing === 'run' && seen.ready && Math.hypot(dx, dz) < 4.5) want.run = Math.min(want.run, 0.4);
           if (ahead < 0 || ahead > (want.run ? 4.5 : 3) || Math.abs(beside) > 2 || goal < ahead - 0.6) continue;
@@ -961,23 +1222,30 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       }
 
       const follow = 1 - Math.exp(-10 * dt);
-      const settle = (value: number, target: number) => (target === 0 && value < 0.001 ? 0 : value + (target - value) * follow);
+      const settle = (value: number, target: number) => (target === 0 && Math.abs(value) < 0.001 ? 0 : value + (target - value) * follow);
       gait = settle(gait, want.walk * WALK.reach);
       running = settle(running, want.run);
       along = settle(along, want.along);
+      const pace = Math.abs(gait);
       // A paw on the floor moves back exactly as fast as the body moves on.
       const speed = (WALK.speed * gait * along) / WALK.reach + RUN_SPEED * running;
       place.x += Math.sin(place.heading) * speed * dt;
       place.z += Math.cos(place.heading) * speed * dt;
-      stride += (dt * WALK.speed) / (STRIDE * WALK.reach);
+      // Backwards it is the same steps in reverse.
+      stride += ((gait < 0 ? -1 : 1) * dt * WALK.speed) / (STRIDE * WALK.reach);
+      if (action?.name === 'tug' && action.side < 0 && !stopping && action.t > TUG.snap && action.t < TUG.rolled) {
+        const thrown = (TUG.thrown * dt) / (TUG.rolled - TUG.snap);
+        place.x -= Math.sin(place.heading) * thrown;
+        place.z -= Math.cos(place.heading) * thrown;
+      }
 
       // Nobody walks through anybody else. One that stays put stays put, and the other one slides past.
-      const going = speed > 0.05;
+      const going = Math.abs(speed) > 0.05;
       for (const { seen } of mates) {
         const { wide, x, z } = gapBetween(place, seen.place);
         if (wide >= BODY || (!going && seen.moving)) continue;
         // It is a gentle shove, but as it turns round on the spot its rump comes in faster than that.
-        const push = Math.max(Math.min(BODY - wide, (going ? 1 + 1.7 * speed : 0.6) * dt) * (seen.moving === going ? 0.5 : 1), Math.min(BODY - 0.3 - wide, 4 * dt));
+        const push = Math.max(Math.min(BODY - wide, (going ? 1 + 1.7 * Math.abs(speed) : 0.6) * dt) * (seen.moving === going ? 0.5 : 1), Math.min(BODY - 0.3 - wide, 4 * dt));
         place.x += x * push;
         place.z += z * push;
         dodging = true;
@@ -1011,13 +1279,13 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       if (height < 0.001) height = 0;
 
       // Gives up when it does not get on, but looks for another way to its food, or waits its turn.
-      if (left === null || left < trek.left - 0.3 || (held && action && (action.name === 'come' || isMeme(action.name)))) [trek.left, trek.since] = [left ?? Infinity, 0];
+      if (left === null || left < trek.left - 0.3 || (held && action && (action.name === 'come' || RESOLVED.includes(action.name)))) [trek.left, trek.since] = [left ?? Infinity, 0];
       else trek.since += dt;
-      if (action && goal && trek.since > 0.8 && !isMeme(action.name) && taken(goal) && Math.hypot(goal.x - place.x, goal.z - place.z) < 1.7) {
+      if (action && goal && trek.since > 0.8 && !RESOLVED.includes(action.name) && taken(goal) && Math.hypot(goal.x - place.x, goal.z - place.z) < 1.7) {
         // As near as the others will let it.
         action.path = [];
       } else if (action && goal && trek.since > 2) {
-        if (trek.tries > 0 && action.name !== 'come' && !isMeme(action.name)) stopping = true;
+        if (trek.tries > (RESOLVED.includes(action.name) ? 5 : 0) && action.name !== 'come') stopping = true;
         else action.path = wayTo(goal, action.hurry);
         trek = { left: Infinity, since: 0, tries: trek.tries + 1 };
       }
@@ -1084,11 +1352,11 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       }
       flick.t += dt;
       pose[flick.ear] += 0.3 * bump(flick.t, 0, 0.22);
-      pose.gaitSin += gait * Math.sin(stride);
-      pose.gaitCos += gait * Math.cos(stride);
+      pose.gaitSin += pace * Math.sin(stride);
+      pose.gaitCos += pace * Math.cos(stride);
       // The body rises and sinks over its feet, which stay on the floor.
-      pose.stand += gait * (1 + 0.12 * Math.abs(Math.cos(stride))) + running;
-      pose.long += gait + 0.5 * running;
+      pose.stand += pace * (1 + 0.12 * Math.abs(Math.cos(stride))) + running;
+      pose.long += pace + 0.5 * running;
       const phase = bound * Math.PI * 2;
       pose.boundSin += running * Math.sin(phase);
       pose.boundCos += running * Math.cos(phase);
@@ -1100,18 +1368,21 @@ export function createBehavior(pen: Pen, random: () => number = Math.random, sta
       }
       pose.pitch += tip;
       // The nose is busy on a walk. On a run the ears lie back and flop as it lands.
-      pose.headPitch += 0.06 * gait - 0.05 * running;
-      pose.nose += 0.7 * gait * wave(time, 6);
+      pose.headPitch += 0.06 * pace - 0.05 * running;
+      pose.nose += 0.7 * pace * wave(time, 6);
       pose.earLeft += running * (0.2 + 0.2 * Math.sin(phase));
       pose.earRight += running * (0.2 + 0.2 * Math.sin(phase));
-      pose.wiggle += 0.05 * gait * Math.sin(stride);
+      pose.wiggle += 0.05 * pace * Math.sin(stride);
 
       const name = action?.name ?? '';
-      /** The dance or fight it is in the middle of, for how long already, and how far the picture zooms in on it. */
-      const show: Show | null = (isMeme(name) || name === 'fight') && action!.t > 0 && !stopping ? name : null;
+      /** The dance, fight or game it is in the middle of, for how long already, and how far the picture zooms in on it. */
+      const show: Show | null = (isMeme(name) || name === 'fight' || name === 'tug' || (name === 'train' && action!.patience <= 0)) && action!.t > 0 && !stopping ? name : null;
       const lunge = (frame.lunge ?? 0) * weight;
       return {
-        name, pose, blink: (frame.blink ?? 0) * weight, meal, show,
+        name, pose, blink: (frame.blink ?? 0) * weight, meal, show, blade,
+        /** Pulls the train, and how long it has been seeing stars. */
+        engine: show === 'train' && action!.side > 0,
+        dizzy: show === 'tug' && action!.side < 0 ? action!.t - TUG.rolled : -1,
         place: { x: place.x + Math.sin(place.heading) * lunge, y: height, z: place.z + Math.cos(place.heading) * lunge, heading: place.heading, tilt },
         shown: show ? action!.t : 0,
         punch: show ? zoomOf(show, action!.t) : 0,
